@@ -29,6 +29,15 @@ python -m unittest discover -s tests -v
 
 ## Deployment
 
+## Live demo
+
+- https://bloody-web-seven.vercel.app
+- Demo login: `admin` / `admin123`
+
+The demo is deployed on Vercel from the public `feature/flask-admin` branch.
+The SQLite database is ephemeral, so data changes may reset when the serverless
+instance is recreated.
+
 The project includes `render.yaml`, `Procfile`, and `requirements.txt` for
 Render deployment. Production requires `APP_ENV=production`, a random
 `BLOODNET_SECRET_KEY` (at least 32 characters), and an `ADMIN_PASSWORD` of at
