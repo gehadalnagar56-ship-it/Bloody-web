@@ -201,6 +201,11 @@ def image_files(filename):
     return send_from_directory(BASE_DIR / "images", filename)
 
 
+@app.route("/vendor/<path:filename>")
+def vendor_files(filename):
+    return send_from_directory(BASE_DIR / "vendor", filename)
+
+
 @app.route("/hospital")
 def hospital_page():
     if session.get("role") != "Hospital_Staff":
