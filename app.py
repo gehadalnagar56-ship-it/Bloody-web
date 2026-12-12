@@ -396,6 +396,16 @@ def register():
             )
             bank_id = None
             hospital_id = cursor.lastrowid
+            type_ids = connection.execute(
+                "SELECT type_id FROM Blood_Types"
+            ).fetchall()
+            connection.executemany(
+                """
+                INSERT INTO Hospital_Stock (hospital_id, type_id, quantity)
+                VALUES (?, ?, 0)
+                """,
+                [(hospital_id, blood_type["type_id"]) for blood_type in type_ids],
+            )
         else:
             cursor = connection.execute(
                 """

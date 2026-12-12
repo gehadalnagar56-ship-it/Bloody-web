@@ -90,6 +90,30 @@ class BloodNetApiTests(unittest.TestCase):
         )
         self.assertEqual(valid.status_code, 200)
 
+    def test_new_hospital_and_bank_start_with_zero_stock(self):
+        self.register_and_approve(
+            "new-hospital@example.com",
+            "New Hospital",
+            "Hospital_Staff",
+            "+1 202 555 0190",
+        )
+        self.register_and_approve(
+            "new-bank@example.com",
+            "New Blood Center",
+            "Bank_Staff",
+            "+1 202 555 0191",
+        )
+
+        self.login("new-hospital@example.com", "hospital")
+        hospital_stock = self.client.get("/api/hospital-stock").get_json()["stock"]
+        self.assertTrue(hospital_stock)
+        self.assertTrue(all(row["quantity"] == 0 for row in hospital_stock))
+
+        self.login("new-bank@example.com", "donation")
+        bank_stock = self.client.get("/api/bank-stock").get_json()["stock"]
+        self.assertTrue(bank_stock)
+        self.assertTrue(all(row["quantity"] == 0 for row in bank_stock))
+
     def test_health_check_and_unauthenticated_access(self):
         guest = self.application.app.test_client()
         health = guest.get("/healthz")
