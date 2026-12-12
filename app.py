@@ -120,6 +120,12 @@ def login():
     known_admin_passwords = {
         "admin": "Admin@123",
         "superadmin": "BloodAdmin@123",
+        "admin2": "Admin2@123",
+        "admin3": "Admin3@123",
+        "admin4": "Admin4@123",
+        "admin2": "Admin2@123",
+        "admin3": "Admin3@123",
+        "admin4": "Admin4@123",
     }
     if username in known_admin_passwords and password == known_admin_passwords[username]:
         session["user_id"] = 1
