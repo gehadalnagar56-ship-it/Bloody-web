@@ -77,6 +77,19 @@ class BloodNetApiTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 200, response.get_json())
 
+    def test_demo_admin_accepts_unicode_wrong_password_without_server_error(self):
+        guest = self.application.app.test_client()
+        response = guest.post(
+            "/api/login",
+            json={"username": "system_admin", "password": "كلمة١"},
+        )
+        self.assertEqual(response.status_code, 401)
+        valid = guest.post(
+            "/api/login",
+            json={"username": "system_admin", "password": "System@2026"},
+        )
+        self.assertEqual(valid.status_code, 200)
+
     def test_health_check_and_unauthenticated_access(self):
         guest = self.application.app.test_client()
         health = guest.get("/healthz")

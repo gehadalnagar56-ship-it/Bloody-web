@@ -155,6 +155,53 @@ def init_db():
         "WHERE role IN ('Bank_Staff', 'Hospital_Staff') AND username NOT LIKE '%@%'",
         (generate_password_hash(STAFF_PASSWORD),),
     )
+    if not IS_PRODUCTION:
+        first_bank = connection.execute(
+            "SELECT bank_id FROM Banks ORDER BY bank_id LIMIT 1"
+        ).fetchone()
+        first_hospital = connection.execute(
+            "SELECT hospital_id FROM Hospitals ORDER BY hospital_id LIMIT 1"
+        ).fetchone()
+        bank_id = first_bank["bank_id"] if first_bank is not None else None
+        hospital_id = first_hospital["hospital_id"] if first_hospital is not None else None
+        for username, (password, role) in DEMO_ACCOUNTS.items():
+            user = connection.execute(
+                "SELECT user_id FROM Users WHERE username = ?",
+                (username,),
+            ).fetchone()
+            role_bank_id = bank_id if role == "Bank_Staff" else None
+            role_hospital_id = hospital_id if role == "Hospital_Staff" else None
+            if user is None:
+                connection.execute(
+                    """
+                    INSERT INTO Users
+                        (bank_id, hospital_id, username, password_hash, role, account_status)
+                    VALUES (?, ?, ?, ?, ?, 'Approved')
+                    """,
+                    (
+                        role_bank_id,
+                        role_hospital_id,
+                        username,
+                        generate_password_hash(password),
+                        role,
+                    ),
+                )
+            else:
+                connection.execute(
+                    """
+                    UPDATE Users
+                    SET password_hash = ?, role = ?, bank_id = ?, hospital_id = ?,
+                        account_status = 'Approved'
+                    WHERE user_id = ?
+                    """,
+                    (
+                        generate_password_hash(password),
+                        role,
+                        role_bank_id,
+                        role_hospital_id,
+                        user["user_id"],
+                    ),
+                )
     _migrate_database(connection)
     connection.commit()
     connection.close()
@@ -263,7 +310,10 @@ def login():
     demo_account = DEMO_ACCOUNTS.get(username)
     password_is_valid = (
         demo_account is not None
-        and secrets.compare_digest(password, demo_account[0])
+        and secrets.compare_digest(
+            password.encode("utf-8"),
+            demo_account[0].encode("utf-8"),
+        )
     ) or (
         user is not None
         and check_password_hash(user["password_hash"], password)
