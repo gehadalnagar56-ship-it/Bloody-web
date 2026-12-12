@@ -31,12 +31,16 @@ python -m unittest discover -s tests -v
 
 ## Live demo
 
-- https://bloody-web-seven.vercel.app
-- Demo login: `admin` / `admin123`
+- https://broker-enters-jelsoft-broken.trycloudflare.com
+- `blood_admin` / `Blood@2026`
+- `network_admin` / `Network@2026`
+- `center_admin` / `Center@2026`
+- `hospital_admin` / `Hospital@2026`
+- `system_admin` / `System@2026`
+- `admin` / `admin123`
 
-The demo is deployed on Vercel from the public `feature/flask-admin` branch.
-The SQLite database is ephemeral, so data changes may reset when the serverless
-instance is recreated.
+The demo is served through an active Cloudflare Tunnel to the local production
+database. Registered organizations and approved accounts are stored in SQLite.
 
 The project includes `render.yaml`, `Procfile`, and `requirements.txt` for
 Render deployment. Production requires `APP_ENV=production`, a random
