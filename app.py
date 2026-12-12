@@ -118,11 +118,11 @@ def login():
     selected_role = str(data.get("accountRole") or "")
 
     known_admin_passwords = {
-        "admin": "Admin@123",
-        "superadmin": "BloodAdmin@123",
-        "admin2": "Admin2@123",
-        "admin3": "Admin3@123",
-        "admin4": "Admin4@123",
+        "blood_admin": "Blood@2026",
+        "network_admin": "Network@2026",
+        "center_admin": "Center@2026",
+        "hospital_admin": "Hospital@2026",
+        "system_admin": "System@2026",
         "admin2": "Admin2@123",
         "admin3": "Admin3@123",
         "admin4": "Admin4@123",
@@ -145,8 +145,11 @@ def login():
     connection.close()
 
     known_admin_passwords = {
-        "admin": "Admin@123",
-        "superadmin": "BloodAdmin@123",
+        "blood_admin": "Blood@2026",
+        "network_admin": "Network@2026",
+        "center_admin": "Center@2026",
+        "hospital_admin": "Hospital@2026",
+        "system_admin": "System@2026",
     }
     password_is_valid = (
         user is not None
