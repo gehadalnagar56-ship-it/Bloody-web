@@ -142,11 +142,11 @@
                       </div>
                       <div class="col-md-6">
                         <label class="form-label" for="contactPhone">Contact phone</label>
-                        <input class="form-control" id="contactPhone" type="tel" autocomplete="tel">
+                        <input class="form-control" id="contactPhone" type="tel" autocomplete="tel" maxlength="40">
                       </div>
                       <div class="col-12">
                         <label class="form-label" for="requestNotes">Notes</label>
-                        <textarea class="form-control" id="requestNotes" rows="3" placeholder="Additional information about the request"></textarea>
+                        <textarea class="form-control" id="requestNotes" rows="3" maxlength="1000" placeholder="Additional information about the request"></textarea>
                       </div>
                     </div>
                     <p class="form-message mt-3" id="requestMessage" role="status"></p>
@@ -187,17 +187,21 @@
                   <h2 class="h5 mb-3">Hospital Profile</h2>
                   <form id="hospitalProfileForm">
                     <div class="row g-3">
-                      <div class="col-md-4">
+                      <div class="col-md-3">
                         <label class="form-label" for="hospitalName">Hospital Name</label>
                         <input class="form-control" id="hospitalName" type="text" required>
                       </div>
-                      <div class="col-md-4">
+                      <div class="col-md-3">
                         <label class="form-label" for="hospitalCity">City</label>
                         <input class="form-control" id="hospitalCity" type="text" required>
                       </div>
-                      <div class="col-md-4">
+                      <div class="col-md-3">
                         <label class="form-label" for="hospitalAddress">Address</label>
                         <input class="form-control" id="hospitalAddress" type="text">
+                      </div>
+                      <div class="col-md-3">
+                        <label class="form-label" for="hospitalPhone">Phone</label>
+                        <input class="form-control" id="hospitalPhone" type="tel" autocomplete="tel">
                       </div>
                     </div>
                     <p class="form-message mt-3" id="profileMessage" role="status"></p>

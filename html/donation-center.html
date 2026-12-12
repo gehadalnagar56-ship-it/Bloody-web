@@ -88,7 +88,7 @@
                   <article class="card summary-card h-100">
                     <div class="card-body d-flex align-items-center gap-3">
                       <span class="summary-icon"><i class="fa-solid fa-boxes-stacked"></i></span>
-                      <div><p class="text-secondary mb-1">Total Units</p><strong id="totalUnits" class="summary-value">755</strong></div>
+                      <div><p class="text-secondary mb-1">Total Units</p><strong id="totalUnits" class="summary-value">Loading…</strong></div>
                     </div>
                   </article>
                 </div>
@@ -98,7 +98,7 @@
                       <span class="summary-icon"><i class="fa-solid fa-triangle-exclamation"></i></span>
                       <div>
                         <p class="text-secondary mb-1">Low Stock</p>
-                        <strong id="lowStockSummary" class="summary-value">O- (45 units)</strong>
+                        <strong id="lowStockSummary" class="summary-value">Loading…</strong>
                       </div>
                     </div>
                   </article>
@@ -117,7 +117,7 @@
                 <div class="card-body">
                   <div class="d-flex align-items-center justify-content-between mb-3">
                     <h2 class="h6 mb-0">Bank Details</h2>
-                    <span class="badge bg-secondary">Sample data</span>
+                    <span class="badge bg-secondary">Database</span>
                   </div>
                   <div class="row g-3">
                     <div class="col-md-4">
@@ -148,63 +148,63 @@
                     <div class="card-body">
                       <div class="d-flex align-items-center justify-content-between mb-3">
                         <h2 class="h6 mb-0">Blood Inventory</h2>
-                        <button class="btn btn-danger btn-sm" id="openStockDialog" type="button">Update Stock</button>
+                        <button class="btn btn-danger btn-sm" id="openStockDialog" type="button" disabled>Update Stock</button>
                       </div>
                       <div class="row row-cols-2 row-cols-lg-4 g-2">
                         <div class="col">
                           <article class="inventory-item" data-blood-type="A+">
                             <span>A+</span>
-                            <strong data-units>120</strong>
+                            <strong data-units>—</strong>
                             <i class="fa-solid fa-triangle-exclamation" aria-label="Low stock" hidden></i>
                           </article>
                         </div>
                         <div class="col">
                           <article class="inventory-item" data-blood-type="A-">
                             <span>A-</span>
-                            <strong data-units>90</strong>
+                            <strong data-units>—</strong>
                             <i class="fa-solid fa-triangle-exclamation" aria-label="Low stock" hidden></i>
                           </article>
                         </div>
                         <div class="col">
                           <article class="inventory-item" data-blood-type="B+">
                             <span>B+</span>
-                            <strong data-units>110</strong>
+                            <strong data-units>—</strong>
                             <i class="fa-solid fa-triangle-exclamation" aria-label="Low stock" hidden></i>
                           </article>
                         </div>
                         <div class="col">
                           <article class="inventory-item" data-blood-type="B-">
                             <span>B-</span>
-                            <strong data-units>80</strong>
+                            <strong data-units>—</strong>
                             <i class="fa-solid fa-triangle-exclamation" aria-label="Low stock" hidden></i>
                           </article>
                         </div>
                         <div class="col">
                           <article class="inventory-item" data-blood-type="AB+">
                             <span>AB+</span>
-                            <strong data-units>70</strong>
+                            <strong data-units>—</strong>
                             <i class="fa-solid fa-triangle-exclamation" aria-label="Low stock" hidden></i>
                           </article>
                         </div>
                         <div class="col">
                           <article class="inventory-item" data-blood-type="AB-">
                             <span>AB-</span>
-                            <strong data-units>60</strong>
+                            <strong data-units>—</strong>
                             <i class="fa-solid fa-triangle-exclamation" aria-label="Low stock" hidden></i>
                           </article>
                         </div>
                         <div class="col">
                           <article class="inventory-item" data-blood-type="O+">
                             <span>O+</span>
-                            <strong data-units>180</strong>
+                            <strong data-units>—</strong>
                             <i class="fa-solid fa-triangle-exclamation" aria-label="Low stock" hidden></i>
                           </article>
                         </div>
                         <div class="col">
-                          <article class="inventory-item low-stock" data-blood-type="O-">
+                          <article class="inventory-item" data-blood-type="O-">
                             <span>O-</span>
-                            <strong data-units>45</strong>
-                            <i class="fa-solid fa-triangle-exclamation" aria-label="Low stock"></i>
+                            <strong data-units>—</strong>
+                            <i class="fa-solid fa-triangle-exclamation" aria-label="Low stock" hidden></i>
                           </article>
                         </div>
                       </div>
@@ -241,7 +241,7 @@
                   <div class="card h-100">
                     <div class="card-body d-flex align-items-center gap-3">
                       <span class="summary-icon"><i class="fa-solid fa-boxes-stacked"></i></span>
-                      <div><p class="text-secondary mb-1">Total Units</p><strong class="fs-4" id="inventoryTotal">755</strong></div>
+                      <div><p class="text-secondary mb-1">Total Units</p><strong class="fs-4" id="inventoryTotal">Loading…</strong></div>
                     </div>
                   </div>
                 </div>
@@ -257,7 +257,7 @@
                   <article class="card h-100">
                     <div class="card-body d-flex align-items-center gap-3">
                       <span class="summary-icon"><i class="fa-solid fa-triangle-exclamation"></i></span>
-                      <div><p class="text-secondary mb-1">Low Stock</p><strong id="inventoryLow">O- (45 units)</strong></div>
+                      <div><p class="text-secondary mb-1">Low Stock</p><strong id="inventoryLow">Loading…</strong></div>
                     </div>
                   </article>
                 </div>
@@ -267,7 +267,7 @@
                 <div class="card-body">
                   <div class="d-flex align-items-center justify-content-between mb-3">
                     <h2 class="h6 mb-0">Bank Stock</h2>
-                    <span class="badge bg-secondary">Sample data</span>
+                    <span class="badge bg-secondary">Database</span>
                   </div>
                   <p>Stock grouped by blood type, based on the bank_stock and Blood_Types tables.</p>
                   <div class="table-responsive">
@@ -276,43 +276,43 @@
                       <tbody>
                         <tr class="inventory-row" data-blood-type="A+">
                           <td>A+</td>
-                          <td data-units>120</td>
-                          <td><span class="badge bg-success" data-status>Available</span></td>
+                          <td data-units>—</td>
+                          <td><span class="badge bg-secondary" data-status>Loading</span></td>
                         </tr>
                         <tr class="inventory-row" data-blood-type="A-">
                           <td>A-</td>
-                          <td data-units>90</td>
-                          <td><span class="badge bg-success" data-status>Available</span></td>
+                          <td data-units>—</td>
+                          <td><span class="badge bg-secondary" data-status>Loading</span></td>
                         </tr>
                         <tr class="inventory-row" data-blood-type="B+">
                           <td>B+</td>
-                          <td data-units>110</td>
-                          <td><span class="badge bg-success" data-status>Available</span></td>
+                          <td data-units>—</td>
+                          <td><span class="badge bg-secondary" data-status>Loading</span></td>
                         </tr>
                         <tr class="inventory-row" data-blood-type="B-">
                           <td>B-</td>
-                          <td data-units>80</td>
-                          <td><span class="badge bg-success" data-status>Available</span></td>
+                          <td data-units>—</td>
+                          <td><span class="badge bg-secondary" data-status>Loading</span></td>
                         </tr>
                         <tr class="inventory-row" data-blood-type="AB+">
                           <td>AB+</td>
-                          <td data-units>70</td>
-                          <td><span class="badge bg-success" data-status>Available</span></td>
+                          <td data-units>—</td>
+                          <td><span class="badge bg-secondary" data-status>Loading</span></td>
                         </tr>
                         <tr class="inventory-row" data-blood-type="AB-">
                           <td>AB-</td>
-                          <td data-units>60</td>
-                          <td><span class="badge bg-success" data-status>Available</span></td>
+                          <td data-units>—</td>
+                          <td><span class="badge bg-secondary" data-status>Loading</span></td>
                         </tr>
                         <tr class="inventory-row" data-blood-type="O+">
                           <td>O+</td>
-                          <td data-units>180</td>
-                          <td><span class="badge bg-success" data-status>Available</span></td>
+                          <td data-units>—</td>
+                          <td><span class="badge bg-secondary" data-status>Loading</span></td>
                         </tr>
                         <tr class="inventory-row" data-blood-type="O-">
                           <td>O-</td>
-                          <td data-units>45</td>
-                          <td><span class="badge bg-danger" data-status>Low stock</span></td>
+                          <td data-units>—</td>
+                          <td><span class="badge bg-secondary" data-status>Loading</span></td>
                         </tr>
                       </tbody>
                     </table>
@@ -347,7 +347,7 @@
                   <article class="card h-100">
                     <div class="card-body d-flex align-items-center gap-3">
                       <span class="summary-icon"><i class="fa-solid fa-circle-info"></i></span>
-                      <div><p class="text-secondary mb-1">Data Source</p><strong>Browser storage</strong></div>
+                      <div><p class="text-secondary mb-1">Data Source</p><strong>Database</strong></div>
                     </div>
                   </article>
                 </div>
@@ -419,7 +419,7 @@
                   <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
                     <div>
                       <h2 class="h5 mb-1">Hospital Requests</h2>
-                      <p class="text-secondary mb-0">Hospital requests saved in this browser appear here.</p>
+                      <p class="text-secondary mb-0">Requests submitted by hospitals appear here.</p>
                     </div>
                     <button class="btn btn-outline-danger btn-sm" id="refreshRequests" type="button">
                       <i class="fa-solid fa-rotate me-1"></i>Refresh
@@ -478,28 +478,33 @@
                 <div class="card-body">
                   <div class="d-flex align-items-center justify-content-between mb-3">
                     <h2 class="h6 mb-0">Donation Center Details</h2>
-                    <span class="badge bg-secondary">Sample data</span>
+                    <span class="badge bg-secondary">Database</span>
                   </div>
-                  <p>These fields correspond to bank_name, city, and address in the Banks table.</p>
+                  <p>These fields are saved in the donation center profile.</p>
                   <dl class="row profile-details">
-                    <div class="col-md-6"><dt>Bank ID</dt><dd>1</dd></div>
+                    <div class="col-md-6"><dt>Bank ID</dt><dd data-center-id>—</dd></div>
                     <div class="col-md-6"><dt>Bank Name</dt><dd data-center-name>Donation Center</dd></div>
                     <div class="col-md-6"><dt>City</dt><dd data-center-city>Not set</dd></div>
                     <div class="col-md-6"><dt>Address</dt><dd data-center-address>Not set</dd></div>
+                    <div class="col-md-6"><dt>Phone</dt><dd data-center-phone>Not set</dd></div>
                   </dl>
                   <form id="profileForm">
                     <div class="row">
-                      <div class="col-md-4 mb-3">
+                      <div class="col-md-3 mb-3">
                         <label class="form-label" for="bankName">Donation Center Name</label>
                         <input class="form-control" id="bankName" type="text" required>
                       </div>
-                      <div class="col-md-4 mb-3">
+                      <div class="col-md-3 mb-3">
                         <label class="form-label" for="bankCity">City</label>
                         <input class="form-control" id="bankCity" type="text" required>
                       </div>
-                      <div class="col-md-4 mb-3">
+                      <div class="col-md-3 mb-3">
                         <label class="form-label" for="bankAddress">Address</label>
                         <input class="form-control" id="bankAddress" type="text">
+                      </div>
+                      <div class="col-md-3 mb-3">
+                        <label class="form-label" for="bankPhone">Phone</label>
+                        <input class="form-control" id="bankPhone" type="tel" autocomplete="tel">
                       </div>
                     </div>
                     <button class="btn btn-danger" type="submit">Save Changes</button>
@@ -528,7 +533,7 @@
         <option>AB+</option><option>AB-</option><option>O+</option><option>O-</option>
       </select>
       <label for="stockUnits">Available units</label>
-      <input class="form-control" id="stockUnits" type="number" min="0" step="1" required>
+      <input class="form-control" id="stockUnits" type="number" min="0" max="1000000" step="1" required>
       <button class="btn btn-danger" type="submit">Save Stock</button>
     </form>
   </dialog>

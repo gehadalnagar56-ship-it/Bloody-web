@@ -106,7 +106,7 @@
         <div class="field-group">
           <div class="field">
             <i class="fa-solid fa-phone"></i>
-            <input type="tel" id="phone" placeholder="Phone Number" autocomplete="tel" />
+            <input type="tel" id="phone" placeholder="Phone Number" autocomplete="tel" maxlength="40" />
           </div>
           <p class="error" id="phoneError" role="alert"></p>
         </div>
@@ -114,7 +114,7 @@
         <div class="field-group">
           <div class="field">
             <i class="fa-solid fa-lock"></i>
-            <input type="password" id="registerPassword" placeholder="Password" autocomplete="new-password" />
+            <input type="password" id="registerPassword" placeholder="Password" autocomplete="new-password" minlength="8" />
             <button type="button" class="eye" id="toggleRegisterPassword" aria-label="Show password">
               <i class="fa-solid fa-eye-slash" aria-hidden="true"></i>
             </button>
@@ -146,26 +146,7 @@
 
     <section class="form-side forgot-side">
       <h2>Forgot Password?</h2>
-      <p class="subtitle">Enter your email address and we’ll send you a password reset link</p>
-
-      <form id="forgotForm" novalidate>
-        <div class="field-group">
-          <div class="field">
-            <i class="fa-solid fa-envelope"></i>
-            <input
-              type="email"
-              id="forgotEmail"
-              placeholder="Email Address"
-              autocomplete="email"
-            >
-          </div>
-          <p class="error" id="forgotEmailError" role="alert"></p>
-        </div>
-
-        <button type="submit" class="btn btn-primary forgot-submit">
-          Send Reset Link
-        </button>
-      </form>
+      <p class="subtitle">Password reset email is not configured. Contact your system administrator for help.</p>
 
       <p class="login-link">
         <button type="button" class="text-button" id="backToLoginFromForgot">

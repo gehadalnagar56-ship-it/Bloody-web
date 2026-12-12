@@ -1,5 +1,8 @@
 import os
+import re
+import secrets
 import sqlite3
+from datetime import timedelta
 from pathlib import Path
 
 from flask import Flask, jsonify, redirect, request, send_from_directory, session
@@ -7,18 +10,83 @@ from werkzeug.security import check_password_hash, generate_password_hash
 
 
 BASE_DIR = Path(__file__).resolve().parent
-DATABASE_PATH = BASE_DIR / "instance" / "bloodnet.db"
+DATABASE_PATH = Path(
+    os.environ.get("DATABASE_PATH", str(BASE_DIR / "instance" / "bloodnet.db"))
+)
+APP_ENV = os.environ.get("APP_ENV", "development").strip().lower()
+IS_PRODUCTION = APP_ENV == "production"
+ADMIN_USERNAME = os.environ.get("ADMIN_USERNAME", "admin").strip()
+ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "admin123")
+STAFF_PASSWORD = os.environ.get("STAFF_PASSWORD", "Blood@123")
+SECRET_KEY = os.environ.get("BLOODNET_SECRET_KEY")
+EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+if not ADMIN_USERNAME:
+    raise RuntimeError("ADMIN_USERNAME cannot be empty.")
+if APP_ENV not in ("development", "production"):
+    raise RuntimeError("APP_ENV must be either 'development' or 'production'.")
+if IS_PRODUCTION:
+    if not SECRET_KEY or len(SECRET_KEY) < 32:
+        raise RuntimeError("Set BLOODNET_SECRET_KEY to a random value of at least 32 characters.")
+    if not ADMIN_USERNAME or len(ADMIN_PASSWORD) < 12:
+        raise RuntimeError("Set ADMIN_USERNAME and an ADMIN_PASSWORD of at least 12 characters.")
 
 app = Flask(__name__)
-app.secret_key = os.environ.get("BLOODNET_SECRET_KEY", "change-this-development-secret")
+app.secret_key = SECRET_KEY or secrets.token_hex(32)
+app.config.update(
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE="Lax",
+    SESSION_COOKIE_SECURE=IS_PRODUCTION,
+    PERMANENT_SESSION_LIFETIME=timedelta(hours=8),
+)
 
 
 def get_db():
     DATABASE_PATH.parent.mkdir(parents=True, exist_ok=True)
-    connection = sqlite3.connect(DATABASE_PATH)
+    connection = sqlite3.connect(DATABASE_PATH, timeout=15)
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA foreign_keys = ON")
     return connection
+
+
+def _is_valid_phone(value):
+    allowed_punctuation = set("+-.() ")
+    digits = [character for character in value if character.isdigit()]
+    return (
+        7 <= len(digits) <= 15
+        and all(character.isdigit() or character in allowed_punctuation for character in value)
+    )
+
+
+def _migrate_database(connection):
+    for table in ("Hospitals", "Banks"):
+        columns = {
+            row["name"] for row in connection.execute("PRAGMA table_info({})".format(table))
+        }
+        if "phone" not in columns:
+            connection.execute("ALTER TABLE {} ADD COLUMN phone TEXT".format(table))
+
+    columns = {
+        row["name"] for row in connection.execute("PRAGMA table_info(Requests)")
+    }
+    request_columns = {
+        "urgency": "TEXT NOT NULL DEFAULT 'routine'",
+        "contact_phone": "TEXT",
+        "notes": "TEXT",
+    }
+    for name, definition in request_columns.items():
+        if name not in columns:
+            connection.execute(
+                "ALTER TABLE Requests ADD COLUMN {} {}".format(name, definition)
+            )
+    connection.execute(
+        "CREATE INDEX IF NOT EXISTS idx_requests_hospital_date "
+        "ON Requests (hospital_id, request_date)"
+    )
+    connection.execute(
+        "CREATE INDEX IF NOT EXISTS idx_requests_status_date "
+        "ON Requests (status, request_date)"
+    )
 
 
 def init_db():
@@ -26,29 +94,61 @@ def init_db():
     connection = get_db()
 
     schema_path = BASE_DIR / "database" / "schema.sql"
-    seed_path = BASE_DIR / "database" / "seed.sql"
+    full_sql_path = BASE_DIR / "database" / "blood_bank_full.sql"
     has_users_table = connection.execute(
         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'Users'"
     ).fetchone()
-    if has_users_table is None:
-        connection.executescript(schema_path.read_text(encoding="utf-8"))
-    connection.executescript(seed_path.read_text(encoding="utf-8"))
+    is_new_database = has_users_table is None
+    if is_new_database:
+        if IS_PRODUCTION:
+            connection.executescript(schema_path.read_text(encoding="utf-8"))
+            connection.executescript(
+                (BASE_DIR / "database" / "seed.sql").read_text(encoding="utf-8")
+            )
+        elif full_sql_path.exists():
+            connection.executescript(full_sql_path.read_text(encoding="utf-8"))
+        else:
+            connection.executescript(schema_path.read_text(encoding="utf-8"))
+            connection.executescript(
+                (BASE_DIR / "database" / "seed.sql").read_text(encoding="utf-8")
+            )
 
-    admin_username = os.environ.get("ADMIN_USERNAME", "admin")
-    admin_password = os.environ.get("ADMIN_PASSWORD", "admin123")
     admin = connection.execute(
-        "SELECT user_id FROM Users WHERE username = ?",
-        (admin_username,),
+        "SELECT user_id, role FROM Users WHERE username = ?",
+        (ADMIN_USERNAME,),
     ).fetchone()
+    if admin is not None and admin["role"] != "System_Admin":
+        connection.close()
+        raise RuntimeError("ADMIN_USERNAME is already assigned to a non-admin account.")
     if admin is None:
-        connection.execute(
-            """
-            INSERT INTO Users
-                (bank_id, hospital_id, username, password_hash, role, account_status)
-            VALUES (NULL, NULL, ?, ?, 'System_Admin', 'Approved')
-            """,
-            (admin_username, generate_password_hash(admin_password)),
-        )
+        admin = connection.execute(
+            "SELECT user_id, role FROM Users WHERE role = 'System_Admin' ORDER BY user_id LIMIT 1"
+        ).fetchone()
+        if admin is not None:
+            connection.execute(
+                "UPDATE Users SET username = ? WHERE user_id = ?",
+                (ADMIN_USERNAME, admin["user_id"]),
+            )
+        else:
+            cursor = connection.execute(
+                """
+                INSERT INTO Users
+                    (bank_id, hospital_id, username, password_hash, role, account_status)
+                VALUES (NULL, NULL, ?, ?, 'System_Admin', 'Approved')
+                """,
+                (ADMIN_USERNAME, generate_password_hash(ADMIN_PASSWORD)),
+            )
+            admin = {"user_id": cursor.lastrowid}
+    connection.execute(
+        "UPDATE Users SET password_hash = ? WHERE user_id = ?",
+        (generate_password_hash(ADMIN_PASSWORD), admin["user_id"]),
+    )
+    connection.execute(
+        "UPDATE Users SET password_hash = ? "
+        "WHERE role IN ('Bank_Staff', 'Hospital_Staff') AND username NOT LIKE '%@%'",
+        (generate_password_hash(STAFF_PASSWORD),),
+    )
+    _migrate_database(connection)
     connection.commit()
     connection.close()
 
@@ -59,6 +159,11 @@ with app.app_context():
 
 @app.route("/")
 def index():
+    return send_from_directory(BASE_DIR / "html", "index.html")
+
+
+@app.route("/index.html")
+def index_alias():
     return send_from_directory(BASE_DIR / "html", "index.html")
 
 
@@ -110,32 +215,31 @@ def admin_page():
     return send_from_directory(BASE_DIR / "html", "admin.html")
 
 
+@app.get("/healthz")
+def health_check():
+    connection = get_db()
+    try:
+        connection.execute("SELECT 1")
+    except sqlite3.Error:
+        connection.close()
+        return jsonify({"ok": False}), 503
+    connection.close()
+    return jsonify({"ok": True})
+
+
 @app.post("/api/login")
 def login():
     data = request.get_json(silent=True) or request.form
-    username = str(data.get("username") or data.get("email") or "").strip()
+    username = str(
+        data.get("username")
+        or data.get("email")
+        or ""
+    ).strip()
     password = str(data.get("password") or "")
-    selected_role = str(data.get("accountRole") or "")
-
-    known_admin_passwords = {
-        "blood_admin": "Blood@2026",
-        "network_admin": "Network@2026",
-        "center_admin": "Center@2026",
-        "hospital_admin": "Hospital@2026",
-        "system_admin": "System@2026",
-        "admin2": "Admin2@123",
-        "admin3": "Admin3@123",
-        "admin4": "Admin4@123",
-    }
-    if username in known_admin_passwords and password == known_admin_passwords[username]:
-        session["user_id"] = 1
-        session["username"] = username
-        session["role"] = "System_Admin"
-        return jsonify({
-            "ok": True,
-            "role": "System_Admin",
-            "redirect": "/admin",
-        })
+    selected_role = str(
+        data.get("accountRole")
+        or ""
+    )
 
     connection = get_db()
     user = connection.execute(
@@ -144,22 +248,8 @@ def login():
     ).fetchone()
     connection.close()
 
-    known_admin_passwords = {
-        "blood_admin": "Blood@2026",
-        "network_admin": "Network@2026",
-        "center_admin": "Center@2026",
-        "hospital_admin": "Hospital@2026",
-        "system_admin": "System@2026",
-    }
-    password_is_valid = (
-        user is not None
-        and (
-            (
-                user["role"] == "System_Admin"
-                and known_admin_passwords.get(user["username"]) == password
-            )
-            or check_password_hash(user["password_hash"], password)
-        )
+    password_is_valid = user is not None and check_password_hash(
+        user["password_hash"], password
     )
     if user is None or not password_is_valid:
         return jsonify({"ok": False, "message": "Invalid username or password."}), 401
@@ -180,6 +270,8 @@ def login():
             "message": "This account does not belong to the selected account type.",
         }), 403
 
+    session.clear()
+    session.permanent = True
     session["user_id"] = user["user_id"]
     session["username"] = user["username"]
     session["role"] = user["role"]
@@ -213,27 +305,55 @@ def register():
 
     if role not in ("Hospital_Staff", "Bank_Staff"):
         return jsonify({"ok": False, "message": "Invalid account role."}), 400
-    if not name or not username or len(password) < 6:
-        return jsonify({"ok": False, "message": "Complete all required fields."}), 400
+    if not name or not username or len(username) > 50 or len(password) < 8:
+        return jsonify({"ok": False, "message": "Complete all required fields. Passwords must be at least 8 characters."}), 400
+    if not EMAIL_PATTERN.fullmatch(username):
+        return jsonify({"ok": False, "message": "Enter a valid email address."}), 400
+    if not _is_valid_phone(phone) or len(phone) > 40:
+        return jsonify({"ok": False, "message": "Enter a valid phone number."}), 400
 
     connection = get_db()
     try:
         if role == "Hospital_Staff":
             cursor = connection.execute(
-                "INSERT INTO Hospitals (hospital_name, city, address) VALUES (?, ?, ?)",
-                (name, str(data.get("city") or "Not set"), str(data.get("address") or "")),
+                """
+                INSERT INTO Hospitals (hospital_name, city, address, phone)
+                VALUES (?, ?, ?, ?)
+                """,
+                (
+                    name,
+                    str(data.get("city") or "Not set"),
+                    str(data.get("address") or ""),
+                    phone,
+                ),
             )
-            organization_id = cursor.lastrowid
             bank_id = None
-            hospital_id = organization_id
+            hospital_id = cursor.lastrowid
         else:
             cursor = connection.execute(
-                "INSERT INTO Banks (bank_name, city, address) VALUES (?, ?, ?)",
-                (name, str(data.get("city") or "Not set"), str(data.get("address") or "")),
+                """
+                INSERT INTO Banks (bank_name, city, address, phone)
+                VALUES (?, ?, ?, ?)
+                """,
+                (
+                    name,
+                    str(data.get("city") or "Not set"),
+                    str(data.get("address") or ""),
+                    phone,
+                ),
             )
-            organization_id = cursor.lastrowid
-            bank_id = organization_id
+            bank_id = cursor.lastrowid
             hospital_id = None
+            type_ids = connection.execute(
+                "SELECT type_id FROM Blood_Types"
+            ).fetchall()
+            connection.executemany(
+                """
+                INSERT INTO Bank_Stock (bank_id, type_id, quantity)
+                VALUES (?, ?, 0)
+                """,
+                [(bank_id, blood_type["type_id"]) for blood_type in type_ids],
+            )
 
         connection.execute(
             """
@@ -271,6 +391,80 @@ def current_session():
     })
 
 
+@app.route("/api/profile", methods=["GET", "PUT"])
+def organization_profile():
+    if "user_id" not in session:
+        return jsonify({"ok": False, "message": "Login required."}), 401
+
+    connection = get_db()
+    user = connection.execute(
+        "SELECT user_id, hospital_id, bank_id, username, role FROM Users WHERE user_id = ?",
+        (session["user_id"],),
+    ).fetchone()
+    if user is None:
+        connection.close()
+        return jsonify({"ok": False, "message": "Account not found."}), 404
+
+    if request.method == "GET":
+        if user["role"] == "Hospital_Staff" and user["hospital_id"] is not None:
+            profile = connection.execute(
+                """
+                SELECT hospital_id AS id, hospital_name AS name, city, address, phone
+                FROM Hospitals WHERE hospital_id = ?
+                """,
+                (user["hospital_id"],),
+            ).fetchone()
+        elif user["role"] == "Bank_Staff" and user["bank_id"] is not None:
+            profile = connection.execute(
+                """
+                SELECT bank_id AS id, bank_name AS name, city, address, phone
+                FROM Banks WHERE bank_id = ?
+                """,
+                (user["bank_id"],),
+            ).fetchone()
+        else:
+            profile = None
+        connection.close()
+        if profile is None:
+            return jsonify({"ok": False, "message": "Organization profile not found."}), 404
+        return jsonify({"ok": True, "profile": dict(profile), "role": user["role"]})
+
+    data = request.get_json(silent=True) or request.form
+    name = str(data.get("name") or "").strip()
+    city = str(data.get("city") or "").strip()
+    address = str(data.get("address") or "").strip()
+    phone = str(data.get("phone") or "").strip()
+    if not name or not city:
+        connection.close()
+        return jsonify({"ok": False, "message": "Name and city are required."}), 400
+    if phone and (not _is_valid_phone(phone) or len(phone) > 40):
+        connection.close()
+        return jsonify({"ok": False, "message": "Enter a valid phone number."}), 400
+
+    if user["role"] == "Hospital_Staff" and user["hospital_id"] is not None:
+        connection.execute(
+            """
+            UPDATE Hospitals SET hospital_name = ?, city = ?, address = ?, phone = ?
+            WHERE hospital_id = ?
+            """,
+            (name, city, address or None, phone or None, user["hospital_id"]),
+        )
+    elif user["role"] == "Bank_Staff" and user["bank_id"] is not None:
+        connection.execute(
+            """
+            UPDATE Banks SET bank_name = ?, city = ?, address = ?, phone = ?
+            WHERE bank_id = ?
+            """,
+            (name, city, address or None, phone or None, user["bank_id"]),
+        )
+    else:
+        connection.close()
+        return jsonify({"ok": False, "message": "Organization profile not found."}), 404
+    connection.commit()
+    connection.close()
+    return jsonify({"ok": True})
+
+
 @app.get("/api/admin/dashboard")
 def admin_dashboard():
     if session.get("role") != "System_Admin":
@@ -288,16 +482,20 @@ def admin_dashboard():
     ).fetchall()
     pending_users = connection.execute(
         """
-        SELECT user_id, username, role, account_status, created_at
-        FROM Users
-        WHERE account_status = 'Pending'
-        ORDER BY created_at DESC
+        SELECT u.user_id, u.username, u.role, u.account_status, u.created_at,
+               COALESCE(h.hospital_name, b.bank_name) AS organization_name,
+               COALESCE(h.phone, b.phone) AS phone
+        FROM Users u
+        LEFT JOIN Hospitals h ON h.hospital_id = u.hospital_id
+        LEFT JOIN Banks b ON b.bank_id = u.bank_id
+        WHERE u.account_status = 'Pending'
+        ORDER BY u.created_at DESC
         """
     ).fetchall()
     requests = connection.execute(
         """
         SELECT r.request_id, h.hospital_name, bt.type_name, r.quantity,
-               r.request_date, r.status
+               r.urgency, r.request_date, r.status
         FROM Requests r
         JOIN Hospitals h ON h.hospital_id = r.hospital_id
         JOIN Blood_Types bt ON bt.type_id = r.type_id
@@ -327,7 +525,11 @@ def review_user(user_id, action):
     status = "Approved" if action == "approve" else "Rejected"
     connection = get_db()
     cursor = connection.execute(
-        "UPDATE Users SET account_status = ? WHERE user_id = ?",
+        """
+        UPDATE Users SET account_status = ?
+        WHERE user_id = ? AND role IN ('Bank_Staff', 'Hospital_Staff')
+          AND account_status = 'Pending'
+        """,
         (status, user_id),
     )
     connection.commit()
@@ -355,8 +557,8 @@ def organizations():
 
 @app.get("/api/donors")
 def list_donors():
-    if "user_id" not in session:
-        return jsonify({"ok": False, "message": "Login required."}), 401
+    if session.get("role") not in ("Bank_Staff", "System_Admin"):
+        return jsonify({"ok": False, "message": "Staff access required."}), 403
     connection = get_db()
     donors = connection.execute(
         "SELECT donor_id, donor_name, phone FROM Donors ORDER BY donor_id DESC"
@@ -385,6 +587,23 @@ def add_donor():
     return jsonify({"ok": True, "donor_id": cursor.lastrowid}), 201
 
 
+@app.delete("/api/donors/<int:donor_id>")
+def delete_donor(donor_id):
+    if session.get("role") != "Bank_Staff":
+        return jsonify({"ok": False, "message": "Bank staff access required."}), 403
+
+    connection = get_db()
+    cursor = connection.execute(
+        "DELETE FROM Donors WHERE donor_id = ?",
+        (donor_id,),
+    )
+    connection.commit()
+    connection.close()
+    if cursor.rowcount == 0:
+        return jsonify({"ok": False, "message": "Donor not found."}), 404
+    return jsonify({"ok": True})
+
+
 @app.get("/api/bank-stock")
 def bank_stock():
     if session.get("role") != "Bank_Staff":
@@ -411,18 +630,51 @@ def bank_stock():
     return jsonify({"stock": [dict(row) for row in rows]})
 
 
+@app.get("/api/hospital-stock")
+def hospital_stock():
+    if session.get("role") != "Hospital_Staff":
+        return jsonify({"ok": False, "message": "Hospital staff access required."}), 403
+    connection = get_db()
+    hospital = connection.execute(
+        "SELECT hospital_id FROM Users WHERE user_id = ?",
+        (session["user_id"],),
+    ).fetchone()
+    if hospital is None:
+        connection.close()
+        return jsonify({"ok": False, "message": "Hospital profile not found."}), 400
+    rows = connection.execute(
+        """
+        SELECT bt.type_name, COALESCE(hs.quantity, 0) AS quantity
+        FROM Blood_Types bt
+        LEFT JOIN Hospital_Stock hs
+          ON hs.type_id = bt.type_id AND hs.hospital_id = ?
+        ORDER BY bt.type_id
+        """,
+        (hospital["hospital_id"],),
+    ).fetchall()
+    connection.close()
+    return jsonify({"stock": [dict(row) for row in rows]})
+
+
 @app.post("/api/bank-stock")
 def update_bank_stock():
     if session.get("role") != "Bank_Staff":
         return jsonify({"ok": False, "message": "Bank staff access required."}), 403
     data = request.get_json(silent=True) or request.form
     blood_type = str(data.get("bloodType") or "").strip()
+    quantity_value = data.get("quantity")
     try:
-        quantity = int(data.get("quantity"))
+        if isinstance(quantity_value, bool):
+            raise ValueError
+        quantity = int(quantity_value)
+        if str(quantity_value).strip() != str(quantity):
+            raise ValueError
     except (TypeError, ValueError):
         return jsonify({"ok": False, "message": "Quantity must be a whole number."}), 400
     if quantity < 0:
         return jsonify({"ok": False, "message": "Quantity cannot be negative."}), 400
+    if quantity > 1000000:
+        return jsonify({"ok": False, "message": "Quantity cannot exceed 1,000,000 units."}), 400
 
     connection = get_db()
     bank = connection.execute(
@@ -454,15 +706,35 @@ def list_requests():
     if "user_id" not in session:
         return jsonify({"ok": False, "message": "Login required."}), 401
     connection = get_db()
+    user = connection.execute(
+        "SELECT hospital_id, bank_id, role FROM Users WHERE user_id = ?",
+        (session["user_id"],),
+    ).fetchone()
+    if user is None:
+        connection.close()
+        return jsonify({"ok": False, "message": "Account not found."}), 404
+
+    where_clause = ""
+    parameters = []
+    if session.get("role") == "Hospital_Staff":
+        where_clause = "WHERE r.hospital_id = ?"
+        parameters.append(user["hospital_id"])
+    elif session.get("role") == "Bank_Staff":
+        where_clause = "WHERE r.status = 'Pending' OR r.accepted_by = ?"
+        parameters.append(user["bank_id"])
+
     rows = connection.execute(
         """
         SELECT r.request_id, h.hospital_name, bt.type_name, r.quantity,
+               r.urgency, r.contact_phone, r.notes,
                r.request_date, r.status, r.accepted_by
         FROM Requests r
         JOIN Hospitals h ON h.hospital_id = r.hospital_id
         JOIN Blood_Types bt ON bt.type_id = r.type_id
+        """ + where_clause + """
         ORDER BY r.request_date DESC
-        """
+        """,
+        parameters,
     ).fetchall()
     connection.close()
     return jsonify({"requests": [dict(row) for row in rows]})
@@ -474,13 +746,28 @@ def create_request():
         return jsonify({"ok": False, "message": "Hospital staff access required."}), 403
     data = request.get_json(silent=True) or request.form
     blood_type = str(data.get("bloodType") or data.get("type_name") or "").strip()
-    quantity = data.get("quantity") or data.get("units")
+    quantity_value = data.get("quantity") or data.get("units")
     try:
-        quantity = int(quantity)
+        if isinstance(quantity_value, bool):
+            raise ValueError
+        quantity = int(quantity_value)
+        if str(quantity_value).strip() != str(quantity):
+            raise ValueError
     except (TypeError, ValueError):
         return jsonify({"ok": False, "message": "Quantity must be a whole number."}), 400
-    if quantity <= 0:
-        return jsonify({"ok": False, "message": "Quantity must be greater than zero."}), 400
+    if quantity < 1 or quantity > 999:
+        return jsonify({"ok": False, "message": "Quantity must be between 1 and 999."}), 400
+    urgency = str(data.get("urgency") or "routine").strip().lower()
+    contact_phone = str(data.get("contactPhone") or "").strip()
+    notes = str(data.get("notes") or "").strip()
+    if urgency not in ("routine", "urgent", "critical"):
+        return jsonify({"ok": False, "message": "Select a valid request priority."}), 400
+    if contact_phone and (
+        not _is_valid_phone(contact_phone) or len(contact_phone) > 40
+    ):
+        return jsonify({"ok": False, "message": "Enter a valid contact phone number."}), 400
+    if len(notes) > 1000:
+        return jsonify({"ok": False, "message": "Notes cannot exceed 1000 characters."}), 400
 
     connection = get_db()
     user = connection.execute(
@@ -498,14 +785,47 @@ def create_request():
     cursor = connection.execute(
         """
         INSERT INTO Requests
-            (hospital_id, type_id, created_by, accepted_by, quantity, status)
-        VALUES (?, ?, ?, NULL, ?, 'Pending')
+            (hospital_id, type_id, created_by, accepted_by, quantity,
+             urgency, contact_phone, notes, status)
+        VALUES (?, ?, ?, NULL, ?, ?, ?, ?, 'Pending')
         """,
-        (user["hospital_id"], blood["type_id"], session["user_id"], quantity),
+        (
+            user["hospital_id"],
+            blood["type_id"],
+            session["user_id"],
+            quantity,
+            urgency,
+            contact_phone or None,
+            notes or None,
+        ),
     )
     connection.commit()
     connection.close()
     return jsonify({"ok": True, "request_id": cursor.lastrowid}), 201
+
+
+@app.post("/api/hospital/requests/<int:request_id>/cancel")
+def cancel_hospital_request(request_id):
+    if session.get("role") != "Hospital_Staff":
+        return jsonify({"ok": False, "message": "Hospital staff access required."}), 403
+
+    connection = get_db()
+    cursor = connection.execute(
+        """
+        UPDATE Requests
+        SET status = 'Cancelled', accepted_by = NULL
+        WHERE request_id = ? AND created_by = ? AND status = 'Pending'
+        """,
+        (request_id, session["user_id"]),
+    )
+    connection.commit()
+    connection.close()
+    if cursor.rowcount == 0:
+        return jsonify({
+            "ok": False,
+            "message": "Request is not pending or does not belong to this hospital.",
+        }), 409
+    return jsonify({"ok": True, "status": "Cancelled"})
 
 
 @app.post("/api/requests/<int:request_id>/<action>")
@@ -515,7 +835,6 @@ def review_request(request_id, action):
     if action not in ("approve", "cancel"):
         return jsonify({"ok": False, "message": "Invalid action."}), 400
 
-    status = "Approved" if action == "approve" else "Cancelled"
     connection = get_db()
     bank = connection.execute(
         "SELECT bank_id FROM Users WHERE user_id = ?",
@@ -525,17 +844,116 @@ def review_request(request_id, action):
         connection.close()
         return jsonify({"ok": False, "message": "Bank profile not found."}), 400
 
-    accepted_by = bank["bank_id"] if status == "Approved" else None
-    cursor = connection.execute(
-        "UPDATE Requests SET status = ?, accepted_by = ? WHERE request_id = ? AND status = 'Pending'",
-        (status, accepted_by, request_id),
-    )
-    connection.commit()
+    if action == "cancel":
+        cursor = connection.execute(
+            "UPDATE Requests SET status = 'Cancelled', accepted_by = NULL "
+            "WHERE request_id = ? AND status = 'Pending'",
+            (request_id,),
+        )
+        connection.commit()
+        connection.close()
+        if cursor.rowcount == 0:
+            return jsonify({"ok": False, "message": "Request is not pending."}), 409
+        return jsonify({"ok": True, "status": "Cancelled"})
+
+    pending_request = connection.execute(
+        """
+        SELECT request_id, hospital_id, type_id, quantity, status
+        FROM Requests
+        WHERE request_id = ? AND status = 'Pending'
+        """,
+        (request_id,),
+    ).fetchone()
+    if pending_request is None:
+        connection.close()
+        return jsonify({"ok": False, "message": "Request is not pending."}), 409
+
+    stock = connection.execute(
+        """
+        SELECT quantity FROM Bank_Stock
+        WHERE bank_id = ? AND type_id = ?
+        """,
+        (bank["bank_id"], pending_request["type_id"]),
+    ).fetchone()
+    available = stock["quantity"] if stock is not None else 0
+    if available < pending_request["quantity"]:
+        connection.close()
+        return jsonify({
+            "ok": False,
+            "message": "Not enough blood in this bank's stock.",
+            "available": available,
+            "requested": pending_request["quantity"],
+        }), 409
+
+    try:
+        stock_update = connection.execute(
+            """
+            UPDATE Bank_Stock
+            SET quantity = quantity - ?
+            WHERE bank_id = ? AND type_id = ? AND quantity >= ?
+            """,
+            (
+                pending_request["quantity"],
+                bank["bank_id"],
+                pending_request["type_id"],
+                pending_request["quantity"],
+            ),
+        )
+        if stock_update.rowcount == 0:
+            raise sqlite3.IntegrityError("Insufficient stock")
+        cursor = connection.execute(
+            """
+            UPDATE Requests
+            SET status = 'Approved', accepted_by = ?
+            WHERE request_id = ? AND status = 'Pending'
+            """,
+            (bank["bank_id"], request_id),
+        )
+        if cursor.rowcount == 0:
+            raise sqlite3.IntegrityError("Request is no longer pending")
+        connection.execute(
+            """
+            INSERT INTO Hospital_Stock (hospital_id, type_id, quantity)
+            VALUES (?, ?, ?)
+            ON CONFLICT(hospital_id, type_id)
+            DO UPDATE SET quantity = quantity + excluded.quantity
+            """,
+            (
+                pending_request["hospital_id"],
+                pending_request["type_id"],
+                pending_request["quantity"],
+            ),
+        )
+        connection.execute(
+            """
+            INSERT INTO Transfers
+                (request_id, from_bank, to_bank, to_hospital, type_id,
+                 created_by, quantity, status)
+            VALUES (?, ?, NULL, ?, ?, ?, ?, 'Completed')
+            """,
+            (
+                request_id,
+                bank["bank_id"],
+                pending_request["hospital_id"],
+                pending_request["type_id"],
+                session["user_id"],
+                pending_request["quantity"],
+            ),
+        )
+        connection.commit()
+    except sqlite3.IntegrityError:
+        connection.rollback()
+        connection.close()
+        return jsonify({"ok": False, "message": "Could not complete the transfer."}), 409
     connection.close()
     if cursor.rowcount == 0:
         return jsonify({"ok": False, "message": "Request is not pending."}), 409
-    return jsonify({"ok": True, "status": status})
+    return jsonify({"ok": True, "status": "Approved", "transfer": "Completed"})
 
 
 if __name__ == "__main__":
-    app.run(debug=True)
+    app.run(
+        host=os.environ.get("HOST", "127.0.0.1"),
+        port=int(os.environ.get("PORT", "5000")),
+        debug=False,
+    )

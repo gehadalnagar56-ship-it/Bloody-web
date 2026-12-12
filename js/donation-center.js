@@ -81,7 +81,6 @@ function showEmptyDonorTables() {
   }
 }
 
-// Read donor records saved in this browser.
 function loadSavedDonors() {
   fetch("/api/donors")
     .then(function (response) {
@@ -114,6 +113,19 @@ function loadSavedDonors() {
 
 // Update stock totals and the low-stock messages.
 function updateSummary() {
+  var donorCount = homeDonorTable.querySelectorAll("tr:not([data-empty-state])").length;
+  document.getElementById("donorCount").textContent = donorCount;
+  document.getElementById("donorPageCount").textContent = donorCount;
+
+  if (window.bankStockState !== "loaded") {
+    var inventoryState = window.bankStockState === "failed" ? "Unavailable" : "Loading…";
+    document.getElementById("totalUnits").textContent = inventoryState;
+    document.getElementById("inventoryTotal").textContent = inventoryState;
+    document.getElementById("lowStockSummary").textContent = inventoryState;
+    document.getElementById("inventoryLow").textContent = inventoryState;
+    return;
+  }
+
   var totalUnits = 0;
   var lowestType = "";
   var lowestAmount = null;
@@ -156,9 +168,6 @@ function updateSummary() {
   }
 
   document.getElementById("totalUnits").textContent = totalUnits;
-  var donorCount = homeDonorTable.querySelectorAll("tr:not([data-empty-state])").length;
-  document.getElementById("donorCount").textContent = donorCount;
-  document.getElementById("donorPageCount").textContent = donorCount;
   document.getElementById("inventoryTotal").textContent = totalUnits;
 
   if (lowestType === "") {
@@ -185,11 +194,6 @@ function renderRequests(requests) {
     hospitalName.textContent = request.hospitalName;
     hospitalCell.appendChild(hospitalName);
 
-    var phone = document.createElement("small");
-    phone.className = "request-phone";
-    phone.textContent = request.contactPhone;
-    hospitalCell.appendChild(phone);
-
     if (request.notes) {
       var notes = document.createElement("small");
       notes.className = "request-note";
@@ -198,7 +202,7 @@ function renderRequests(requests) {
     }
 
     row.appendChild(hospitalCell);
-    appendRequestCell(row, request.contactPhone);
+    appendRequestCell(row, request.contactPhone || "Not provided");
 
     var bloodTypeCell = document.createElement("td");
     var bloodType = document.createElement("span");
@@ -219,7 +223,7 @@ function renderRequests(requests) {
     urgencyCell.appendChild(urgency);
     row.appendChild(urgencyCell);
 
-    appendRequestCell(row, new Date(request.createdAt).toLocaleString());
+    appendRequestCell(row, formatRequestDate(request.createdAt));
 
     var statusCell = document.createElement("td");
     var status = document.createElement("span");
@@ -264,6 +268,11 @@ function renderRequests(requests) {
   document.getElementById("requestCountBadge").textContent = pendingCount;
 }
 
+function formatRequestDate(value) {
+  var date = new Date(value);
+  return isNaN(date.getTime()) ? "-" : date.toLocaleString();
+}
+
 // Create the cells and action buttons used in request rows.
 function appendRequestCell(row, value) {
   var cell = document.createElement("td");
@@ -283,21 +292,6 @@ function createRequestAction(label, status, requestId) {
   return button;
 }
 
-// Read and display hospital requests saved in this browser.
-function getSavedRequests() {
-  var savedRequests = localStorage.getItem("bloodRequests");
-  if (savedRequests === null) {
-    return [];
-  }
-
-  var requests = JSON.parse(savedRequests);
-  if (!Array.isArray(requests)) {
-    throw new Error("Saved hospital requests are not a list.");
-  }
-
-  return requests;
-}
-
 function loadRequests() {
   fetch("/api/requests")
     .then(function (response) {
@@ -308,16 +302,21 @@ function loadRequests() {
     })
     .then(function (body) {
       var requests = (body.requests || []).map(function (request) {
+        var status = {
+          Pending: "pending",
+          Approved: "accepted",
+          Fulfilled: "completed",
+          Cancelled: "rejected"
+        }[request.status] || "unknown";
         return {
           id: String(request.request_id),
           hospitalName: request.hospital_name,
-          contactPhone: "",
+          contactPhone: request.contact_phone || "",
           bloodType: request.type_name,
           units: request.quantity,
-          urgency: "routine",
-          status: request.status === "Pending" ? "pending"
-            : request.status === "Approved" ? "accepted"
-            : request.status === "Cancelled" ? "rejected" : "pending",
+          urgency: request.urgency || "routine",
+          notes: request.notes || "",
+          status: status,
           createdAt: request.request_date
         };
       });
@@ -382,31 +381,24 @@ directoryDonorTable.addEventListener("click", function (event) {
 
   var row = removeButton.closest("tr");
   var donorId = row.getAttribute("data-donor-id");
+  removeButton.disabled = true;
 
-  try {
-    var savedDonors = localStorage.getItem("donorList");
-    var donors = savedDonors === null ? [] : JSON.parse(savedDonors);
-    if (!Array.isArray(donors)) {
-      throw new Error("Saved donor data is not a list.");
-    }
-
-    donors = donors.filter(function (donor) {
-      return String(donor.id) !== donorId;
+  fetch("/api/donors/" + encodeURIComponent(donorId), { method: "DELETE" })
+    .then(function (response) {
+      return response.json().then(function (body) {
+        if (!response.ok) throw new Error(body.message || "Could not remove donor.");
+        return body;
+      });
+    })
+    .then(function () {
+      loadSavedDonors();
+      showMessage("Donor removed.", false);
+    })
+    .catch(function (error) {
+      console.error("Could not remove donor.", error);
+      removeButton.disabled = false;
+      showMessage(error.message, true);
     });
-    localStorage.setItem("donorList", JSON.stringify(donors));
-
-    var donorRows = document.querySelectorAll('[data-donor-id="' + donorId + '"]');
-    for (var i = 0; i < donorRows.length; i++) {
-      donorRows[i].remove();
-    }
-
-    showEmptyDonorTables();
-    updateSummary();
-    showMessage("Donor removed.", false);
-  } catch (error) {
-    console.error("Could not remove donor.", error);
-    showMessage("Could not remove donor.", true);
-  }
 });
 
 // Refresh the requests list and handle Accept or Decline.
@@ -420,61 +412,34 @@ requestRows.addEventListener("click", function (event) {
 
   var requestId = actionButton.getAttribute("data-request-id");
   var status = actionButton.getAttribute("data-request-action");
+  actionButton.disabled = true;
 
-  try {
-    var requests = getSavedRequests();
-    var request = requests.find(function (item) {
-      return item.id === requestId;
-    });
-    if (!request || (request.status !== "pending" && request.status !== "Pending")) {
-      throw new Error("This request is not available for review.");
-    }
-
-    request.status = status;
-    request.reviewedAt = new Date().toISOString();
-    localStorage.setItem("bloodRequests", JSON.stringify(requests));
-    fetch("/api/requests/" + encodeURIComponent(requestId) + "/" +
-      (status === "Approved" ? "approve" : "cancel"), {
-      method: "POST"
-    })
-      .then(function (response) {
-        return response.json().then(function (body) {
-          if (!response.ok) {
-            throw new Error(body.message || "Could not update the request.");
-          }
-          return body;
-        });
-      })
-      .then(function () {
-        loadRequests();
-
-        document.getElementById("logoutLink").onclick = function (event) {
-          event.preventDefault();
-          fetch("/api/logout", { method: "POST" })
-            .finally(function () {
-              window.location.href = "/";
-            });
-        };
-        showMessage(status === "Approved" ? "Request approved." : "Request cancelled.", false);
-      })
-      .catch(function (error) {
-        requestMessage.textContent = error.message;
-        requestMessage.className = "request-message text-danger";
+  fetch("/api/requests/" + encodeURIComponent(requestId) + "/" +
+    (status === "Approved" ? "approve" : "cancel"), {
+    method: "POST"
+  })
+    .then(function (response) {
+      return response.json().then(function (body) {
+        if (!response.ok) {
+          throw new Error(body.message || "Could not update the request.");
+        }
+        return body;
       });
-  } catch (error) {
-    console.error("Could not update request.", error);
-    requestMessage.textContent = error.message || "Could not update the request.";
-    requestMessage.className = "request-message text-danger";
-  }
+    })
+    .then(function () {
+      loadRequests();
+      if (status === "Approved") {
+        window.refreshBankStock();
+      }
+      showMessage(status === "Approved" ? "Request approved." : "Request cancelled.", false);
+    })
+    .catch(function (error) {
+      actionButton.disabled = false;
+      requestMessage.textContent = error.message;
+      requestMessage.className = "request-message text-danger";
+    });
 });
 
-window.addEventListener("storage", function (event) {
-  if (event.key === "bloodRequests" || event.key === null) {
-    loadRequests();
-  }
-});
-
-// Add a donor to the browser's saved donor list.
 donorForm.onsubmit = function (event) {
   event.preventDefault();
 

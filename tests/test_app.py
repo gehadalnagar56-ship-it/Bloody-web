@@ -1,0 +1,230 @@
+import os
+import sqlite3
+import tempfile
+import unittest
+import uuid
+from pathlib import Path
+
+
+class BloodNetApiTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.temp_directory = tempfile.TemporaryDirectory(prefix="bloodnet-tests-")
+        os.environ["APP_ENV"] = "development"
+        os.environ["DATABASE_PATH"] = str(Path(cls.temp_directory.name) / "bootstrap.db")
+        os.environ["ADMIN_USERNAME"] = "test-admin"
+        os.environ["ADMIN_PASSWORD"] = "test-admin-password"
+        os.environ["STAFF_PASSWORD"] = "test-staff-password"
+
+        import app
+
+        cls.application = app
+        cls.application.app.config["TESTING"] = True
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.temp_directory.cleanup()
+
+    def setUp(self):
+        self.application.DATABASE_PATH = Path(
+            self.temp_directory.name,
+            "{}.db".format(uuid.uuid4().hex),
+        )
+        self.application.init_db()
+        self.client = self.application.app.test_client()
+        response = self.client.post(
+            "/api/login",
+            json={
+                "username": "test-admin",
+                "password": "test-admin-password",
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+
+    def register_and_approve(self, email, name, role, phone):
+        response = self.client.post(
+            "/api/register",
+            json={
+                "email": email,
+                "name": name,
+                "password": "test-password-8",
+                "phone": phone,
+                "role": role,
+            },
+        )
+        self.assertEqual(response.status_code, 201, response.get_json())
+
+        pending_users = self.client.get("/api/admin/dashboard").get_json()[
+            "pendingUsers"
+        ]
+        user = next(user for user in pending_users if user["username"] == email)
+        self.assertEqual(user["organization_name"], name)
+        self.assertEqual(user["phone"], phone)
+        response = self.client.post(
+            "/api/admin/users/{}/approve".format(user["user_id"])
+        )
+        self.assertEqual(response.status_code, 200)
+
+    def login(self, email, role):
+        self.client.post("/api/logout")
+        response = self.client.post(
+            "/api/login",
+            json={
+                "username": email,
+                "password": "test-password-8",
+                "accountRole": role,
+            },
+        )
+        self.assertEqual(response.status_code, 200, response.get_json())
+
+    def test_health_check_and_unauthenticated_access(self):
+        guest = self.application.app.test_client()
+        health = guest.get("/healthz")
+        self.assertEqual(health.status_code, 200)
+        self.assertEqual(health.get_json(), {"ok": True})
+        self.assertEqual(guest.get("/api/profile").status_code, 401)
+        self.assertEqual(guest.get("/api/admin/dashboard").status_code, 403)
+
+    def test_request_lifecycle_and_donor_management(self):
+        self.register_and_approve(
+            "hospital1@example.com",
+            "Hospital One",
+            "Hospital_Staff",
+            "+1 202 555 0100",
+        )
+        self.register_and_approve(
+            "hospital2@example.com",
+            "Hospital Two",
+            "Hospital_Staff",
+            "+1 202 555 0101",
+        )
+        self.register_and_approve(
+            "bank@example.com",
+            "Blood Center",
+            "Bank_Staff",
+            "+1 202 555 0102",
+        )
+
+        self.login("bank@example.com", "donation")
+        response = self.client.post(
+            "/api/bank-stock",
+            json={"bloodType": "A+", "quantity": 5},
+        )
+        self.assertEqual(response.status_code, 200)
+
+        donor = self.client.post(
+            "/api/donors",
+            json={"name": "Test Donor", "phone": "+1 202 555 0103"},
+        ).get_json()
+        response = self.client.delete("/api/donors/{}".format(donor["donor_id"]))
+        self.assertEqual(response.status_code, 200)
+
+        self.login("hospital1@example.com", "hospital")
+        profile = self.client.get("/api/profile").get_json()["profile"]
+        self.assertEqual(profile["phone"], "+1 202 555 0100")
+        self.assertGreater(profile["id"], 0)
+        request = self.client.post(
+            "/api/requests",
+            json={
+                "bloodType": "A+",
+                "quantity": 2,
+                "urgency": "critical",
+                "contactPhone": "+1 202 555 0199",
+                "notes": "Need urgent delivery",
+            },
+        )
+        self.assertEqual(request.status_code, 201, request.get_json())
+        request_id = request.get_json()["request_id"]
+        request_row = next(
+            row
+            for row in self.client.get("/api/requests").get_json()["requests"]
+            if row["request_id"] == request_id
+        )
+        self.assertEqual(request_row["urgency"], "critical")
+        self.assertEqual(request_row["contact_phone"], "+1 202 555 0199")
+        self.assertEqual(request_row["notes"], "Need urgent delivery")
+        self.assertEqual(self.client.get("/api/donors").status_code, 403)
+
+        self.login("bank@example.com", "donation")
+        response = self.client.post("/api/requests/{}/approve".format(request_id))
+        self.assertEqual(response.status_code, 200, response.get_json())
+        self.assertEqual(
+            self.client.get("/api/bank-stock").get_json()["stock"][0]["quantity"],
+            3,
+        )
+
+    def test_cancellation_is_limited_to_request_owner(self):
+        self.register_and_approve(
+            "hospital1@example.com",
+            "Hospital One",
+            "Hospital_Staff",
+            "+1 202 555 0100",
+        )
+        self.register_and_approve(
+            "hospital2@example.com",
+            "Hospital Two",
+            "Hospital_Staff",
+            "+1 202 555 0101",
+        )
+        self.login("hospital1@example.com", "hospital")
+        request = self.client.post(
+            "/api/requests",
+            json={"bloodType": "O-", "quantity": 1},
+        ).get_json()
+
+        self.login("hospital2@example.com", "hospital")
+        response = self.client.post(
+            "/api/hospital/requests/{}/cancel".format(request["request_id"])
+        )
+        self.assertEqual(response.status_code, 409)
+
+        self.login("hospital1@example.com", "hospital")
+        response = self.client.post(
+            "/api/hospital/requests/{}/cancel".format(request["request_id"])
+        )
+        self.assertEqual(response.status_code, 200)
+
+    def test_registration_rejects_invalid_contact_data(self):
+        response = self.client.post(
+            "/api/register",
+            json={
+                "email": "not-an-email",
+                "name": "Hospital",
+                "password": "short",
+                "phone": "123",
+                "role": "Hospital_Staff",
+            },
+        )
+        self.assertEqual(response.status_code, 400)
+
+    def test_production_bootstrap_does_not_seed_demo_organizations(self):
+        original_path = self.application.DATABASE_PATH
+        original_production_setting = self.application.IS_PRODUCTION
+        production_path = Path(self.temp_directory.name, "production.db")
+        try:
+            self.application.DATABASE_PATH = production_path
+            self.application.IS_PRODUCTION = True
+            self.application.init_db()
+            connection = sqlite3.connect(production_path)
+            try:
+                self.assertEqual(
+                    connection.execute("SELECT COUNT(*) FROM Banks").fetchone()[0],
+                    0,
+                )
+                self.assertEqual(
+                    connection.execute("SELECT COUNT(*) FROM Hospitals").fetchone()[0],
+                    0,
+                )
+                self.assertEqual(
+                    connection.execute("SELECT COUNT(*) FROM Blood_Types").fetchone()[0],
+                    8,
+                )
+            finally:
+                connection.close()
+        finally:
+            self.application.DATABASE_PATH = original_path
+            self.application.IS_PRODUCTION = original_production_setting
+
+
+if __name__ == "__main__":
+    unittest.main()

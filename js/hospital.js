@@ -1,15 +1,7 @@
 (function () {
   "use strict";
 
-  var REQUESTS_KEY = "bloodRequests";
-  var PROFILE_KEY = "hospitalProfile";
-
-  var profile = {
-    name: localStorage.getItem("hospitalName") || "Hospital",
-    city: localStorage.getItem("hospitalCity") || "Not set",
-    address: localStorage.getItem("hospitalAddress") || "Not set",
-    phone: localStorage.getItem("hospitalPhone") || ""
-  };
+  var profile = { name: "Hospital", city: "Not set", address: "Not set", phone: "" };
 
   var form = document.getElementById("bloodRequestForm");
   var bloodType = document.getElementById("bloodType");
@@ -36,20 +28,6 @@
     }, 2600);
   }
 
-  function readRequests() {
-    return [];
-  }
-
-  function writeRequests(requests) {
-    try {
-      localStorage.setItem(REQUESTS_KEY, JSON.stringify(requests));
-      return true;
-    } catch (error) {
-      console.error("Could not save hospital request.", error);
-      return false;
-    }
-  }
-
   function escapeText(value) {
     var element = document.createElement("span");
     element.textContent = value == null ? "" : value;
@@ -68,13 +46,6 @@
       escapeText(status) + "</span>";
   }
 
-  function getHospitalRequests() {
-    return readRequests().filter(function (request) {
-      return request.hospitalName === profile.name ||
-        request.hospitalName == null;
-    });
-  }
-
   function normalizeRequestStatus(status) {
     if (status === "pending") return "Pending";
     if (status === "accepted") return "Approved";
@@ -84,7 +55,12 @@
 
   function renderTables() {
     fetch("/api/requests")
-      .then(function (response) { return response.json(); })
+      .then(function (response) {
+        return response.json().then(function (body) {
+          if (!response.ok) throw new Error(body.message || "Could not load requests.");
+          return body;
+        });
+      })
       .then(function (data) {
         var requests = (data.requests || []).map(function (request) {
           return {
@@ -92,7 +68,7 @@
             hospitalName: request.hospital_name,
             bloodType: request.type_name,
             units: request.quantity,
-            urgency: "routine",
+            urgency: request.urgency || "routine",
             status: normalizeRequestStatus(request.status),
             createdAt: request.request_date
           };
@@ -143,6 +119,14 @@
         "<td>" + statusBadge(request.status) + "</td>" +
         "<td>" + action + "</td></tr>";
     }).join("");
+    var approvedCount = requests.filter(function (request) {
+      return normalizeRequestStatus(request.status) === "Approved";
+    }).length;
+    if (window.lastApprovedRequestCount !== undefined &&
+        approvedCount > window.lastApprovedRequestCount) {
+      showToast("Your blood request was approved.");
+    }
+    window.lastApprovedRequestCount = approvedCount;
       })
       .catch(function (error) {
         console.error("Could not load hospital requests.", error);
@@ -158,7 +142,28 @@
       profile.city === "Not set" ? "" : profile.city;
     document.getElementById("hospitalAddress").value =
       profile.address === "Not set" ? "" : profile.address;
+    document.getElementById("hospitalPhone").value = profile.phone;
     phone.value = profile.phone;
+  }
+
+  function loadProfile() {
+    fetch("/api/profile")
+      .then(function (response) {
+        return response.json().then(function (body) {
+          if (!response.ok) throw new Error(body.message || "Could not load profile.");
+          return body;
+        });
+      })
+      .then(function (body) {
+        profile.name = body.profile.name;
+        profile.city = body.profile.city || "Not set";
+        profile.address = body.profile.address || "Not set";
+        profile.phone = body.profile.phone || "";
+        renderProfile();
+      })
+      .catch(function (error) {
+        console.error("Could not load hospital profile.", error);
+      });
   }
 
   form.addEventListener("submit", function (event) {
@@ -166,31 +171,21 @@
 
     var bloodTypeValue = bloodType.value;
     var unitsValue = Number(units.value);
-    if (!bloodTypeValue || !Number.isInteger(unitsValue) || unitsValue < 1) {
-      requestMessage.textContent = "Select a blood type and enter at least one unit.";
+    if (!bloodTypeValue || !Number.isInteger(unitsValue) || unitsValue < 1 || unitsValue > 999) {
+      requestMessage.textContent = "Select a blood type and enter 1 to 999 units.";
       requestMessage.className = "form-message error";
       return;
     }
 
-    var requests = readRequests();
-    var request = {
-      id: "request-" + Date.now(),
-      hospitalName: profile.name,
-      contactPhone: phone.value.trim(),
-      bloodType: bloodTypeValue,
-      units: unitsValue,
-      urgency: urgency.value,
-      notes: notes.value.trim(),
-      status: "Pending",
-      createdAt: new Date().toISOString()
-    };
-    requests.push(request);
     fetch("/api/requests", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         bloodType: bloodTypeValue,
-        quantity: unitsValue
+        quantity: unitsValue,
+        urgency: urgency.value,
+        contactPhone: phone.value.trim(),
+        notes: notes.value.trim()
       })
     })
       .then(function (response) {
@@ -202,9 +197,6 @@
         });
       })
       .then(function () {
-        fetch("/api/requests")
-          .then(function (response) { return response.json(); })
-          .then(function () { renderTables(); });
         form.reset();
         urgency.value = "routine";
         phone.value = profile.phone;
@@ -224,18 +216,28 @@
     if (!button) {
       return;
     }
-    var requestId = button.getAttribute("data-cancel-request");
-    var requests = readRequests();
-    var request = requests.find(function (item) { return item.id === requestId; });
-    if (!request || normalizeRequestStatus(request.status) !== "Pending") {
-      return;
-    }
-    request.status = "Cancelled";
-    request.reviewedAt = new Date().toISOString();
-    if (writeRequests(requests)) {
-      renderTables();
-      showToast("Request cancelled.");
-    }
+    button.disabled = true;
+    fetch("/api/hospital/requests/" +
+      encodeURIComponent(button.getAttribute("data-cancel-request")) + "/cancel", {
+      method: "POST"
+    })
+      .then(function (response) {
+        return response.json().then(function (body) {
+          if (!response.ok) {
+            throw new Error(body.message || "Could not cancel the request.");
+          }
+          return body;
+        });
+      })
+      .then(function () {
+        renderTables();
+        showToast("Request cancelled.");
+      })
+      .catch(function (error) {
+        button.disabled = false;
+        requestMessage.textContent = error.message;
+        requestMessage.className = "form-message error";
+      });
   });
 
   document.getElementById("hospitalProfileForm").addEventListener("submit", function (event) {
@@ -243,6 +245,7 @@
     var name = document.getElementById("hospitalName").value.trim();
     var city = document.getElementById("hospitalCity").value.trim();
     var address = document.getElementById("hospitalAddress").value.trim();
+    var profilePhone = document.getElementById("hospitalPhone").value.trim();
     if (!name || !city) {
       document.getElementById("profileMessage").textContent = "Enter the hospital name and city.";
       document.getElementById("profileMessage").className = "form-message error";
@@ -252,13 +255,32 @@
     profile.city = city;
     profile.address = address || "Not set";
     profile.phone = phone.value.trim();
-    localStorage.setItem("hospitalName", profile.name);
-    localStorage.setItem("hospitalCity", profile.city);
-    localStorage.setItem("hospitalAddress", profile.address);
-    localStorage.setItem("hospitalPhone", profile.phone);
-    renderProfile();
-    document.getElementById("profileMessage").textContent = "Changes saved.";
-    document.getElementById("profileMessage").className = "form-message success";
+    fetch("/api/profile", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: profile.name,
+        city: profile.city,
+        address: profile.address,
+        phone: profilePhone
+      })
+    })
+      .then(function (response) {
+        return response.json().then(function (body) {
+          if (!response.ok) throw new Error(body.message || "Could not save profile.");
+          return body;
+        });
+      })
+      .then(function () {
+        profile.phone = profilePhone;
+        renderProfile();
+        document.getElementById("profileMessage").textContent = "Changes saved.";
+        document.getElementById("profileMessage").className = "form-message success";
+      })
+      .catch(function (error) {
+        document.getElementById("profileMessage").textContent = error.message;
+        document.getElementById("profileMessage").className = "form-message error";
+      });
   });
 
   document.getElementById("profileButton").addEventListener("click", function () {
@@ -282,12 +304,7 @@
       });
   });
 
-  window.addEventListener("storage", function (event) {
-    if (event.key === REQUESTS_KEY || event.key === null) {
-      renderTables();
-    }
-  });
-
-  renderProfile();
+  loadProfile();
   renderTables();
+  window.setInterval(renderTables, 5000);
 })();

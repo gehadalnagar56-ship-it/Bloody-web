@@ -57,7 +57,7 @@ function validEmail(email) {
   if (email == "") {
     return "Enter your email address.";
   }
-  if (email.indexOf("@") == -1 || email.indexOf(".") == -1) {
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     return "Enter a valid email address.";
   }
   return "";
@@ -106,12 +106,12 @@ loginForm.onsubmit = function (event) {
   }
   fetch("/api/login", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
       username: emailText,
       password: passwordText,
       accountRole: accountType
-    })
+    }).toString()
   })
     .then(function (response) {
       return response.json().then(function (body) {
@@ -165,31 +165,10 @@ document.getElementById("backToLogin").onclick = function () {
   showPage("login");
   window.location.hash = "login";
 };
-var forgotForm = document.getElementById("forgotForm");
-var forgotEmail = document.getElementById("forgotEmail");
-var forgotEmailError = document.getElementById("forgotEmailError");
 document.getElementById("forgot").onclick = function (event) {
   event.preventDefault();
-  forgotEmail.value = email.value.trim();
   showPage("forgot");
   window.location.hash = "forgot";
-};
-forgotForm.onsubmit = function (event) {
-  event.preventDefault();
-  var forgotEmailText = forgotEmail.value.trim();
-  var message = validEmail(forgotEmailText);
-  setError(forgotEmail, message, forgotEmailError);
-  if (message != "") {
-    return;
-  }
-  showToast("Password reset link sent!");
-  setTimeout(function () {
-    showPage("login");
-    window.location.hash = "login";
-  }, 1600);
-};
-forgotEmail.oninput = function () {
-  setError(forgotEmail, "", forgotEmailError);
 };
 document.getElementById("backToLoginFromForgot").onclick = function () {
   showPage("login");
@@ -236,7 +215,9 @@ registerForm.onsubmit = function (event) {
   if (phoneText == "") {
     setError(phoneInput, "Enter a phone number.", phoneError);
     valid = false;
-  } else if (phoneText.length < 7) {
+  } else if (phoneText.replace(/\D/g, "").length < 7 ||
+      phoneText.replace(/\D/g, "").length > 15 ||
+      !/^[0-9+().\-\s]+$/.test(phoneText)) {
     setError(phoneInput, "Enter a valid phone number.", phoneError);
     valid = false;
   } else {
@@ -245,8 +226,8 @@ registerForm.onsubmit = function (event) {
   if (registerPassword.value == "") {
     setError(registerPassword, "Create a password.", registerPasswordError);
     valid = false;
-  } else if (registerPassword.value.length < 6) {
-    setError(registerPassword, "Password must be at least 6 characters.", registerPasswordError);
+  } else if (registerPassword.value.length < 8) {
+    setError(registerPassword, "Password must be at least 8 characters.", registerPasswordError);
     valid = false;
   } else {
     setError(registerPassword, "", registerPasswordError);
@@ -283,10 +264,10 @@ registerForm.onsubmit = function (event) {
         return body;
       });
     })
-    .then(function () {
+    .then(function (body) {
       localStorage.setItem("bloodnet_email", registerEmailText);
       localStorage.setItem("bloodnet_type", accountType);
-      showToast("Account created successfully!");
+      showToast(body.message || "Account created and waiting for approval.");
       setTimeout(function () {
         showPage("login");
         window.location.hash = "login";

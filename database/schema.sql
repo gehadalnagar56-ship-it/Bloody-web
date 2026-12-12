@@ -4,14 +4,16 @@ CREATE TABLE Banks (
     bank_id INTEGER PRIMARY KEY AUTOINCREMENT,
     bank_name TEXT NOT NULL,
     city TEXT NOT NULL,
-    address TEXT
+    address TEXT,
+    phone TEXT
 );
 
 CREATE TABLE Hospitals (
     hospital_id INTEGER PRIMARY KEY AUTOINCREMENT,
     hospital_name TEXT NOT NULL,
     city TEXT NOT NULL,
-    address TEXT
+    address TEXT,
+    phone TEXT
 );
 
 CREATE TABLE Blood_Types (
@@ -75,6 +77,9 @@ CREATE TABLE Requests (
     created_by INTEGER NOT NULL,
     accepted_by INTEGER,
     quantity INTEGER NOT NULL,
+    urgency TEXT NOT NULL DEFAULT 'routine',
+    contact_phone TEXT,
+    notes TEXT,
     request_date DATETIME DEFAULT CURRENT_TIMESTAMP,
     status TEXT NOT NULL DEFAULT 'Pending',
     FOREIGN KEY (hospital_id) REFERENCES Hospitals(hospital_id),
@@ -82,6 +87,7 @@ CREATE TABLE Requests (
     FOREIGN KEY (created_by) REFERENCES Users(user_id),
     FOREIGN KEY (accepted_by) REFERENCES Banks(bank_id),
     CHECK (quantity > 0),
+    CHECK (urgency IN ('routine', 'urgent', 'critical')),
     CHECK (status IN ('Pending', 'Approved', 'Fulfilled', 'Cancelled')),
     CHECK (
         (status = 'Pending' AND accepted_by IS NULL)
@@ -92,11 +98,18 @@ CREATE TABLE Requests (
     )
 );
 
+CREATE INDEX idx_requests_hospital_date
+    ON Requests (hospital_id, request_date);
+
+CREATE INDEX idx_requests_status_date
+    ON Requests (status, request_date);
+
 CREATE TABLE Transfers (
     transfer_id INTEGER PRIMARY KEY AUTOINCREMENT,
-    request_id INTEGER NOT NULL UNIQUE,
+    request_id INTEGER UNIQUE,
     from_bank INTEGER NOT NULL,
-    to_hospital INTEGER NOT NULL,
+    to_bank INTEGER,
+    to_hospital INTEGER,
     type_id INTEGER NOT NULL,
     created_by INTEGER NOT NULL,
     quantity INTEGER NOT NULL,
