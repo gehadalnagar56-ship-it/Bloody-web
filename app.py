@@ -6,11 +6,25 @@ from datetime import timedelta
 from pathlib import Path
 
 from flask import Flask, jsonify, redirect, request, send_from_directory, session
+import psycopg
+from psycopg.rows import dict_row
 from werkzeug.security import check_password_hash, generate_password_hash
 
 
 BASE_DIR = Path(__file__).resolve().parent
 IS_VERCEL = bool(os.environ.get("VERCEL"))
+DATABASE_URL = os.environ.get("DATABASE_URL")
+
+
+def _should_use_postgres(database_url, is_vercel, vercel_env):
+    return bool(database_url) and not (is_vercel and vercel_env == "preview")
+
+
+IS_POSTGRES = _should_use_postgres(
+    DATABASE_URL,
+    IS_VERCEL,
+    os.environ.get("VERCEL_ENV"),
+)
 DATABASE_PATH = Path(
     os.environ.get(
         "DATABASE_PATH",
@@ -44,6 +58,8 @@ if IS_PRODUCTION:
         raise RuntimeError("Set BLOODNET_SECRET_KEY to a random value of at least 32 characters.")
     if not ADMIN_USERNAME or len(ADMIN_PASSWORD) < 12:
         raise RuntimeError("Set ADMIN_USERNAME and an ADMIN_PASSWORD of at least 12 characters.")
+    if IS_VERCEL and not DATABASE_URL:
+        raise RuntimeError("Set DATABASE_URL to a persistent PostgreSQL database on Vercel.")
 
 app = Flask(__name__)
 app.secret_key = SECRET_KEY or secrets.token_hex(32)
@@ -55,12 +71,66 @@ app.config.update(
 )
 
 
+class PostgresConnection:
+    def __init__(self, connection):
+        self._connection = connection
+
+    def execute(self, query, parameters=None):
+        query = query.replace("?", "%s")
+        if parameters is None:
+            return self._connection.execute(query)
+        return self._connection.execute(query, parameters)
+
+    def executemany(self, query, parameters):
+        return self._connection.executemany(query.replace("?", "%s"), parameters)
+
+    def commit(self):
+        self._connection.commit()
+
+    def rollback(self):
+        self._connection.rollback()
+
+    def close(self):
+        self._connection.close()
+
+
+DATABASE_ERRORS = (sqlite3.Error, psycopg.Error)
+DATABASE_INTEGRITY_ERRORS = (sqlite3.IntegrityError, psycopg.IntegrityError)
+
+
 def get_db():
+    if IS_POSTGRES:
+        connection = psycopg.connect(
+            DATABASE_URL,
+            row_factory=dict_row,
+            connect_timeout=10,
+        )
+        return PostgresConnection(connection)
+
     DATABASE_PATH.parent.mkdir(parents=True, exist_ok=True)
     connection = sqlite3.connect(DATABASE_PATH, timeout=15)
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA foreign_keys = ON")
     return connection
+
+
+def _execute_script(connection, script):
+    if IS_POSTGRES:
+        for statement in script.split(";"):
+            if statement.strip():
+                connection.execute(statement)
+    else:
+        connection.executescript(script)
+
+
+def _insert_id(connection, query, parameters, id_column):
+    if IS_POSTGRES:
+        row = connection.execute(
+            "{} RETURNING {}".format(query.rstrip().rstrip(";"), id_column),
+            parameters,
+        ).fetchone()
+        return row[id_column]
+    return connection.execute(query, parameters).lastrowid
 
 
 def _is_valid_phone(value):
@@ -74,15 +144,36 @@ def _is_valid_phone(value):
 
 def _migrate_database(connection):
     for table in ("Hospitals", "Banks"):
-        columns = {
-            row["name"] for row in connection.execute("PRAGMA table_info({})".format(table))
-        }
+        if IS_POSTGRES:
+            columns = {
+                row["column_name"]
+                for row in connection.execute(
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_schema = current_schema() AND table_name = ?",
+                    (table.lower(),),
+                )
+            }
+        else:
+            columns = {
+                row["name"]
+                for row in connection.execute("PRAGMA table_info({})".format(table))
+            }
         if "phone" not in columns:
             connection.execute("ALTER TABLE {} ADD COLUMN phone TEXT".format(table))
 
-    columns = {
-        row["name"] for row in connection.execute("PRAGMA table_info(Requests)")
-    }
+    if IS_POSTGRES:
+        columns = {
+            row["column_name"]
+            for row in connection.execute(
+                "SELECT column_name FROM information_schema.columns "
+                "WHERE table_schema = current_schema() AND table_name = ?",
+                ("requests",),
+            )
+        }
+    else:
+        columns = {
+            row["name"] for row in connection.execute("PRAGMA table_info(Requests)")
+        }
     request_columns = {
         "urgency": "TEXT NOT NULL DEFAULT 'routine'",
         "contact_phone": "TEXT",
@@ -104,114 +195,141 @@ def _migrate_database(connection):
 
 
 def init_db():
-    DATABASE_PATH.parent.mkdir(parents=True, exist_ok=True)
     connection = get_db()
+    try:
+        schema_path = BASE_DIR / "database" / (
+            "schema_postgres.sql" if IS_POSTGRES else "schema.sql"
+        )
+        full_sql_path = BASE_DIR / "database" / "blood_bank_full.sql"
 
-    schema_path = BASE_DIR / "database" / "schema.sql"
-    full_sql_path = BASE_DIR / "database" / "blood_bank_full.sql"
-    has_users_table = connection.execute(
-        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'Users'"
-    ).fetchone()
-    is_new_database = has_users_table is None
-    if is_new_database:
-        if IS_PRODUCTION:
-            connection.executescript(schema_path.read_text(encoding="utf-8"))
-            connection.executescript(
-                (BASE_DIR / "database" / "seed.sql").read_text(encoding="utf-8")
-            )
-        elif full_sql_path.exists():
-            connection.executescript(full_sql_path.read_text(encoding="utf-8"))
+        if IS_POSTGRES:
+            connection.execute("SELECT pg_advisory_xact_lock(1539026741)")
+            has_users_table = connection.execute(
+                "SELECT to_regclass('users') AS table_name"
+            ).fetchone()["table_name"]
         else:
-            connection.executescript(schema_path.read_text(encoding="utf-8"))
-            connection.executescript(
-                (BASE_DIR / "database" / "seed.sql").read_text(encoding="utf-8")
-            )
-
-    admin = connection.execute(
-        "SELECT user_id, role FROM Users WHERE username = ?",
-        (ADMIN_USERNAME,),
-    ).fetchone()
-    if admin is not None and admin["role"] != "System_Admin":
-        connection.close()
-        raise RuntimeError("ADMIN_USERNAME is already assigned to a non-admin account.")
-    if admin is None:
-        admin = connection.execute(
-            "SELECT user_id, role FROM Users WHERE role = 'System_Admin' ORDER BY user_id LIMIT 1"
-        ).fetchone()
-        if admin is not None:
-            connection.execute(
-                "UPDATE Users SET username = ? WHERE user_id = ?",
-                (ADMIN_USERNAME, admin["user_id"]),
-            )
-        else:
-            cursor = connection.execute(
-                """
-                INSERT INTO Users
-                    (bank_id, hospital_id, username, password_hash, role, account_status)
-                VALUES (NULL, NULL, ?, ?, 'System_Admin', 'Approved')
-                """,
-                (ADMIN_USERNAME, generate_password_hash(ADMIN_PASSWORD)),
-            )
-            admin = {"user_id": cursor.lastrowid}
-    connection.execute(
-        "UPDATE Users SET password_hash = ? WHERE user_id = ?",
-        (generate_password_hash(ADMIN_PASSWORD), admin["user_id"]),
-    )
-    connection.execute(
-        "UPDATE Users SET password_hash = ? "
-        "WHERE role IN ('Bank_Staff', 'Hospital_Staff') AND username NOT LIKE '%@%'",
-        (generate_password_hash(STAFF_PASSWORD),),
-    )
-    if not IS_PRODUCTION:
-        first_bank = connection.execute(
-            "SELECT bank_id FROM Banks ORDER BY bank_id LIMIT 1"
-        ).fetchone()
-        first_hospital = connection.execute(
-            "SELECT hospital_id FROM Hospitals ORDER BY hospital_id LIMIT 1"
-        ).fetchone()
-        bank_id = first_bank["bank_id"] if first_bank is not None else None
-        hospital_id = first_hospital["hospital_id"] if first_hospital is not None else None
-        for username, (password, role) in DEMO_ACCOUNTS.items():
-            user = connection.execute(
-                "SELECT user_id FROM Users WHERE username = ?",
-                (username,),
+            has_users_table = connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'Users'"
             ).fetchone()
-            role_bank_id = bank_id if role == "Bank_Staff" else None
-            role_hospital_id = hospital_id if role == "Hospital_Staff" else None
-            if user is None:
+        is_new_database = has_users_table is None
+
+        if is_new_database:
+            if not IS_PRODUCTION and not IS_POSTGRES and full_sql_path.exists():
+                _execute_script(
+                    connection,
+                    full_sql_path.read_text(encoding="utf-8"),
+                )
+            else:
+                _execute_script(
+                    connection,
+                    schema_path.read_text(encoding="utf-8"),
+                )
+                seed_path = BASE_DIR / "database" / (
+                    "seed_postgres.sql" if IS_POSTGRES else "seed.sql"
+                )
+                _execute_script(
+                    connection,
+                    seed_path.read_text(encoding="utf-8"),
+                )
+
+        admin = connection.execute(
+            "SELECT user_id, role FROM Users WHERE username = ?",
+            (ADMIN_USERNAME,),
+        ).fetchone()
+        if admin is not None and admin["role"] != "System_Admin":
+            raise RuntimeError(
+                "ADMIN_USERNAME is already assigned to a non-admin account."
+            )
+        if admin is None:
+            admin = connection.execute(
+                "SELECT user_id, role FROM Users WHERE role = 'System_Admin' "
+                "ORDER BY user_id LIMIT 1"
+            ).fetchone()
+            if admin is not None:
                 connection.execute(
+                    "UPDATE Users SET username = ? WHERE user_id = ?",
+                    (ADMIN_USERNAME, admin["user_id"]),
+                )
+            else:
+                admin_id = _insert_id(
+                    connection,
                     """
                     INSERT INTO Users
                         (bank_id, hospital_id, username, password_hash, role, account_status)
-                    VALUES (?, ?, ?, ?, ?, 'Approved')
+                    VALUES (NULL, NULL, ?, ?, 'System_Admin', 'Approved')
                     """,
-                    (
-                        role_bank_id,
-                        role_hospital_id,
-                        username,
-                        generate_password_hash(password),
-                        role,
-                    ),
+                    (ADMIN_USERNAME, generate_password_hash(ADMIN_PASSWORD)),
+                    "user_id",
                 )
-            else:
-                connection.execute(
-                    """
-                    UPDATE Users
-                    SET password_hash = ?, role = ?, bank_id = ?, hospital_id = ?,
-                        account_status = 'Approved'
-                    WHERE user_id = ?
-                    """,
-                    (
-                        generate_password_hash(password),
-                        role,
-                        role_bank_id,
-                        role_hospital_id,
-                        user["user_id"],
-                    ),
-                )
-    _migrate_database(connection)
-    connection.commit()
-    connection.close()
+                admin = {"user_id": admin_id}
+
+        connection.execute(
+            "UPDATE Users SET password_hash = ? WHERE user_id = ?",
+            (generate_password_hash(ADMIN_PASSWORD), admin["user_id"]),
+        )
+        connection.execute(
+            "UPDATE Users SET password_hash = ? "
+            "WHERE role IN ('Bank_Staff', 'Hospital_Staff') AND username NOT LIKE ?",
+            (generate_password_hash(STAFF_PASSWORD), "%@%"),
+        )
+
+        if not IS_PRODUCTION and not IS_POSTGRES:
+            first_bank = connection.execute(
+                "SELECT bank_id FROM Banks ORDER BY bank_id LIMIT 1"
+            ).fetchone()
+            first_hospital = connection.execute(
+                "SELECT hospital_id FROM Hospitals ORDER BY hospital_id LIMIT 1"
+            ).fetchone()
+            bank_id = first_bank["bank_id"] if first_bank is not None else None
+            hospital_id = (
+                first_hospital["hospital_id"] if first_hospital is not None else None
+            )
+            for username, (password, role) in DEMO_ACCOUNTS.items():
+                user = connection.execute(
+                    "SELECT user_id FROM Users WHERE username = ?",
+                    (username,),
+                ).fetchone()
+                role_bank_id = bank_id if role == "Bank_Staff" else None
+                role_hospital_id = hospital_id if role == "Hospital_Staff" else None
+                if user is None:
+                    connection.execute(
+                        """
+                        INSERT INTO Users
+                            (bank_id, hospital_id, username, password_hash, role, account_status)
+                        VALUES (?, ?, ?, ?, ?, 'Approved')
+                        """,
+                        (
+                            role_bank_id,
+                            role_hospital_id,
+                            username,
+                            generate_password_hash(password),
+                            role,
+                        ),
+                    )
+                else:
+                    connection.execute(
+                        """
+                        UPDATE Users
+                        SET password_hash = ?, role = ?, bank_id = ?, hospital_id = ?,
+                            account_status = 'Approved'
+                        WHERE user_id = ?
+                        """,
+                        (
+                            generate_password_hash(password),
+                            role,
+                            role_bank_id,
+                            role_hospital_id,
+                            user["user_id"],
+                        ),
+                    )
+
+        _migrate_database(connection)
+        connection.commit()
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
 
 
 with app.app_context():
@@ -286,7 +404,7 @@ def health_check():
     connection = get_db()
     try:
         connection.execute("SELECT 1")
-    except sqlite3.Error:
+    except DATABASE_ERRORS:
         connection.close()
         return jsonify({"ok": False}), 503
     connection.close()
@@ -389,7 +507,8 @@ def register():
     connection = get_db()
     try:
         if role == "Hospital_Staff":
-            cursor = connection.execute(
+            hospital_id = _insert_id(
+                connection,
                 """
                 INSERT INTO Hospitals (hospital_name, city, address, phone)
                 VALUES (?, ?, ?, ?)
@@ -400,9 +519,9 @@ def register():
                     str(data.get("address") or ""),
                     phone,
                 ),
+                "hospital_id",
             )
             bank_id = None
-            hospital_id = cursor.lastrowid
             type_ids = connection.execute(
                 "SELECT type_id FROM Blood_Types"
             ).fetchall()
@@ -414,7 +533,8 @@ def register():
                 [(hospital_id, blood_type["type_id"]) for blood_type in type_ids],
             )
         else:
-            cursor = connection.execute(
+            bank_id = _insert_id(
+                connection,
                 """
                 INSERT INTO Banks (bank_name, city, address, phone)
                 VALUES (?, ?, ?, ?)
@@ -425,8 +545,8 @@ def register():
                     str(data.get("address") or ""),
                     phone,
                 ),
+                "bank_id",
             )
-            bank_id = cursor.lastrowid
             hospital_id = None
             type_ids = connection.execute(
                 "SELECT type_id FROM Blood_Types"
@@ -454,7 +574,7 @@ def register():
             ),
         )
         connection.commit()
-    except sqlite3.IntegrityError:
+    except DATABASE_INTEGRITY_ERRORS:
         connection.rollback()
         return jsonify({"ok": False, "message": "This username is already registered."}), 409
     finally:
@@ -662,13 +782,15 @@ def add_donor():
         return jsonify({"ok": False, "message": "Donor name is required."}), 400
 
     connection = get_db()
-    cursor = connection.execute(
+    donor_id = _insert_id(
+        connection,
         "INSERT INTO Donors (donor_name, phone) VALUES (?, ?)",
         (name, phone or None),
+        "donor_id",
     )
     connection.commit()
     connection.close()
-    return jsonify({"ok": True, "donor_id": cursor.lastrowid}), 201
+    return jsonify({"ok": True, "donor_id": donor_id}), 201
 
 
 @app.delete("/api/donors/<int:donor_id>")
@@ -866,7 +988,8 @@ def create_request():
         connection.close()
         return jsonify({"ok": False, "message": "Invalid hospital or blood type."}), 400
 
-    cursor = connection.execute(
+    request_id = _insert_id(
+        connection,
         """
         INSERT INTO Requests
             (hospital_id, type_id, created_by, accepted_by, quantity,
@@ -882,10 +1005,11 @@ def create_request():
             contact_phone or None,
             notes or None,
         ),
+        "request_id",
     )
     connection.commit()
     connection.close()
-    return jsonify({"ok": True, "request_id": cursor.lastrowid}), 201
+    return jsonify({"ok": True, "request_id": request_id}), 201
 
 
 @app.post("/api/hospital/requests/<int:request_id>/cancel")
@@ -1025,7 +1149,7 @@ def review_request(request_id, action):
             ),
         )
         connection.commit()
-    except sqlite3.IntegrityError:
+    except DATABASE_INTEGRITY_ERRORS:
         connection.rollback()
         connection.close()
         return jsonify({"ok": False, "message": "Could not complete the transfer."}), 409

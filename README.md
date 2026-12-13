@@ -30,8 +30,13 @@ python -m unittest discover -s tests -v
 ## Deployment
 
 Vercel detects the Flask application from `app.py` and `requirements.txt`.
-Import the GitHub repository into Vercel to get a stable `vercel.app` URL.
-Before deploying, add these environment variables in the Vercel project:
+Connect a Neon PostgreSQL database to the Vercel project using the Neon
+Marketplace integration and select its free plan. The integration provides
+`DATABASE_URL`, which the app requires for production on Vercel. Local
+development continues to use SQLite.
+
+Set these additional environment variables in the Vercel Production
+environment:
 
 - `APP_ENV=production`
 - `BLOODNET_SECRET_KEY`: a random value of at least 32 characters
@@ -39,11 +44,10 @@ Before deploying, add these environment variables in the Vercel project:
 - `ADMIN_USERNAME=admin`
 - `STAFF_PASSWORD`: a unique staff password
 
-Vercel Preview deployments use the development environment and demo database;
-configure the production variables for the Production environment only.
-The app uses `/tmp/bloodnet.db` on Vercel. Vercel's filesystem is temporary,
-and serverless instances do not share SQLite files, so database changes may be
-lost or appear inconsistent between requests. Use a managed database before
-storing real organization or donor data. After deployment, verify that
-`/healthz` returns `{"ok": true}` and retrieve the service URL from the Vercel
-project dashboard.
+Vercel Preview deployments intentionally use their own temporary SQLite
+database, even if the Neon integration provides `DATABASE_URL` there. Preview
+data is not persistent and cannot modify Production data. A new PostgreSQL
+database starts with the admin account and blood types; existing SQLite
+records are not copied automatically. Neon persists Production records across
+Vercel function restarts, while its free compute may scale to zero when idle.
+After deployment, verify that `/healthz` returns `{"ok": true}`.

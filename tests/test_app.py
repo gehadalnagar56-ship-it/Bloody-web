@@ -4,6 +4,7 @@ import tempfile
 import unittest
 import uuid
 from pathlib import Path
+from unittest import mock
 
 
 class BloodNetApiTests(unittest.TestCase):
@@ -121,6 +122,43 @@ class BloodNetApiTests(unittest.TestCase):
         self.assertEqual(health.get_json(), {"ok": True})
         self.assertEqual(guest.get("/api/profile").status_code, 401)
         self.assertEqual(guest.get("/api/admin/dashboard").status_code, 403)
+
+    def test_postgres_adapter_translates_placeholders_and_returns_ids(self):
+        raw_connection = mock.Mock()
+        raw_connection.execute.return_value.fetchone.return_value = {"donor_id": 42}
+        connection = self.application.PostgresConnection(raw_connection)
+
+        with mock.patch.object(self.application, "IS_POSTGRES", True):
+            donor_id = self.application._insert_id(
+                connection,
+                "INSERT INTO Donors (donor_name) VALUES (?)",
+                ("Test Donor",),
+                "donor_id",
+            )
+        self.assertEqual(donor_id, 42)
+        raw_connection.execute.assert_called_once_with(
+            "INSERT INTO Donors (donor_name) VALUES (%s) RETURNING donor_id",
+            ("Test Donor",),
+        )
+
+        connection.executemany(
+            "INSERT INTO Hospital_Stock (hospital_id, type_id) VALUES (?, ?)",
+            [(1, 1)],
+        )
+        raw_connection.executemany.assert_called_once_with(
+            "INSERT INTO Hospital_Stock (hospital_id, type_id) VALUES (%s, %s)",
+            [(1, 1)],
+        )
+
+    def test_vercel_preview_uses_local_database_instead_of_production_postgres(self):
+        should_use_postgres = self.application._should_use_postgres
+        self.assertFalse(
+            should_use_postgres("postgresql://example", True, "preview")
+        )
+        self.assertTrue(
+            should_use_postgres("postgresql://example", True, "production")
+        )
+        self.assertTrue(should_use_postgres("postgresql://example", False, "preview"))
 
     def test_request_lifecycle_and_donor_management(self):
         self.register_and_approve(
