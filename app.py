@@ -902,20 +902,6 @@ def login():
     if user["account_status"] != "Approved":
         return jsonify({"ok": False, "message": "This account is not approved yet."}), 403
 
-    allowed_roles = {
-        "hospital": "Hospital_Staff",
-        "donation": "Bank_Staff",
-    }
-    if (
-        user["role"] != "System_Admin"
-        and selected_role in allowed_roles
-        and user["role"] != allowed_roles[selected_role]
-    ):
-        return jsonify({
-            "ok": False,
-            "message": "This account does not belong to the selected account type.",
-        }), 403
-
     session.clear()
     session.permanent = True
     session["user_id"] = user["user_id"]

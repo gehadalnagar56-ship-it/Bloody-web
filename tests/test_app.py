@@ -115,6 +115,33 @@ class BloodNetApiTests(unittest.TestCase):
         self.assertTrue(bank_stock)
         self.assertTrue(all(row["quantity"] == 0 for row in bank_stock))
 
+    def test_normal_users_login_from_either_account_tab(self):
+        for email, name, role, phone, selected_role, redirect in (
+            ("auto-hospital@example.com", "Auto Hospital", "Hospital_Staff", "+1 202 555 0201", "donation", "/hospital"),
+            ("auto-bank@example.com", "Auto Bank", "Bank_Staff", "+1 202 555 0202", "hospital", "/donation-center"),
+        ):
+            self.client.post("/api/logout")
+            self.client.post(
+                "/api/login",
+                json={
+                    "username": "test-admin",
+                    "password": "test-admin-password",
+                },
+            )
+            self.register_and_approve(email, name, role, phone)
+            self.client.post("/api/logout")
+            response = self.client.post(
+                "/api/login",
+                json={
+                    "username": email,
+                    "password": "test-password-8",
+                    "accountRole": selected_role,
+                },
+            )
+            self.assertEqual(response.status_code, 200, response.get_json())
+            self.assertEqual(response.get_json()["redirect"], redirect)
+            self.client.post("/api/logout")
+
     def test_health_check_and_unauthenticated_access(self):
         guest = self.application.app.test_client()
         health = guest.get("/healthz")
