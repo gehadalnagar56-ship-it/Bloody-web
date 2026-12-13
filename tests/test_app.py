@@ -66,6 +66,39 @@ class BloodNetApiTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 200)
 
+    def test_cleanup_removes_personal_named_organizations(self):
+        connection = self.application.get_db()
+        hospital_id = self.application._insert_id(
+            connection,
+            "INSERT INTO Hospitals (hospital_name, city) VALUES (?, ?)",
+            ("Habiba Fawzy", "Not set"),
+            "hospital_id",
+        )
+        bank_id = self.application._insert_id(
+            connection,
+            "INSERT INTO Banks (bank_name, city) VALUES (?, ?)",
+            ("Habiba elsayed mohamed", "Not set"),
+            "bank_id",
+        )
+        connection.commit()
+
+        self.application._remove_registered_personal_organizations(connection)
+        connection.commit()
+
+        self.assertIsNone(
+            connection.execute(
+                "SELECT hospital_id FROM Hospitals WHERE hospital_id = ?",
+                (hospital_id,),
+            ).fetchone()
+        )
+        self.assertIsNone(
+            connection.execute(
+                "SELECT bank_id FROM Banks WHERE bank_id = ?",
+                (bank_id,),
+            ).fetchone()
+        )
+        connection.close()
+
     def login(self, email, role):
         self.client.post("/api/logout")
         response = self.client.post(

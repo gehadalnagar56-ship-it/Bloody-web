@@ -358,6 +358,60 @@ def _migrate_database(connection):
             )
 
 
+def _remove_registered_personal_organizations(connection):
+    bank_names = (
+        "حبيبة السيد محمد حسان",
+        "habiba elsayed mohamed",
+        "test center 2026",
+        "zero center test",
+    )
+
+    for hospital in connection.execute(
+        "SELECT hospital_id FROM Hospitals "
+        "WHERE LOWER(hospital_name) IN (?, ?, ?, ?, ?)",
+        ("habiba fawzy", "حبيبة فوزي", "habeba fawzy", "habiba", "habeba"),
+    ).fetchall():
+        hospital_id = hospital["hospital_id"]
+        connection.execute(
+            "DELETE FROM Transfers WHERE to_hospital = ?", (hospital_id,)
+        )
+        connection.execute(
+            "DELETE FROM Requests WHERE hospital_id = ?", (hospital_id,)
+        )
+        connection.execute(
+            "DELETE FROM Hospital_Stock WHERE hospital_id = ?", (hospital_id,)
+        )
+        connection.execute(
+            "DELETE FROM Users WHERE hospital_id = ?", (hospital_id,)
+        )
+        connection.execute(
+            "DELETE FROM Hospitals WHERE hospital_id = ?", (hospital_id,)
+        )
+
+    for bank in connection.execute(
+        "SELECT bank_id FROM Banks "
+        "WHERE LOWER(bank_name) IN (?, ?, ?, ?)",
+        bank_names,
+    ).fetchall():
+        bank_id = bank["bank_id"]
+        connection.execute(
+            "DELETE FROM Transfers WHERE from_bank = ? OR to_bank = ?",
+            (bank_id, bank_id),
+        )
+        connection.execute(
+            "DELETE FROM Requests WHERE accepted_by = ?", (bank_id,)
+        )
+        connection.execute(
+            "DELETE FROM Bank_Stock WHERE bank_id = ?", (bank_id,)
+        )
+        connection.execute(
+            "DELETE FROM Users WHERE bank_id = ?", (bank_id,)
+        )
+        connection.execute(
+            "DELETE FROM Banks WHERE bank_id = ?", (bank_id,)
+        )
+
+
 def _import_full_dataset(connection):
     _ensure_app_migrations_table(connection)
     migration_key = "blood_bank_full_dataset_v1"
@@ -781,6 +835,7 @@ def init_db():
                     )
 
         _migrate_database(connection)
+        _remove_registered_personal_organizations(connection)
         if IS_POSTGRES:
             _import_full_dataset(connection)
         connection.commit()
