@@ -24,6 +24,10 @@ accounts remain pending approval and use `STAFF_PASSWORD`. This is a one-time
 seed import; it does not copy other records from a local SQLite database.
 The app applies additive SQLite migrations at startup.
 
+The Egyptian institution records are sourced from the public Kaggle dataset
+`ahmedelamir/blood-donor-distribution`. Donor identities and phone numbers are
+not imported; only donation-center and hospital organization names are used.
+
 Run the API regression suite with:
 
 ```powershell

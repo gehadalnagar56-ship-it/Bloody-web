@@ -448,8 +448,8 @@ class BloodNetApiTests(unittest.TestCase):
         self.application._import_full_dataset(connection)
 
         expected_counts = {
-            "Banks": 12,
-            "Hospitals": 16,
+            "Banks": 36,
+            "Hospitals": 38,
             "Blood_Types": 8,
             "Donors": 0,
             "Users": 29,

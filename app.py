@@ -426,7 +426,7 @@ def _remove_registered_personal_organizations(connection):
 
 def _import_full_dataset(connection):
     _ensure_app_migrations_table(connection)
-    migration_key = "blood_bank_full_dataset_v1"
+    migration_key = "blood_bank_full_dataset_v2_kaggle_egypt"
     applied = connection.execute(
         "SELECT migration_key FROM App_Migrations WHERE migration_key = ?",
         (migration_key,),
