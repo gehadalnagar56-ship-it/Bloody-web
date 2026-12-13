@@ -365,11 +365,21 @@ def _remove_registered_personal_organizations(connection):
         "test center 2026",
         "zero center test",
     )
+    personal_name_patterns = ("%hosam%", "%محمد%", "%yo%")
 
     for hospital in connection.execute(
         "SELECT hospital_id FROM Hospitals "
-        "WHERE LOWER(hospital_name) IN (?, ?, ?, ?, ?)",
-        ("habiba fawzy", "حبيبة فوزي", "habeba fawzy", "habiba", "habeba"),
+        "WHERE LOWER(hospital_name) IN (?, ?, ?, ?, ?) "
+        "OR LOWER(hospital_name) LIKE ? OR LOWER(hospital_name) LIKE ? "
+        "OR LOWER(hospital_name) LIKE ?",
+        (
+            "habiba fawzy",
+            "حبيبة فوزي",
+            "habeba fawzy",
+            "habiba",
+            "habeba",
+            *personal_name_patterns,
+        ),
     ).fetchall():
         hospital_id = hospital["hospital_id"]
         connection.execute(
@@ -390,8 +400,10 @@ def _remove_registered_personal_organizations(connection):
 
     for bank in connection.execute(
         "SELECT bank_id FROM Banks "
-        "WHERE LOWER(bank_name) IN (?, ?, ?, ?)",
-        bank_names,
+        "WHERE LOWER(bank_name) IN (?, ?, ?, ?) "
+        "OR LOWER(bank_name) LIKE ? OR LOWER(bank_name) LIKE ? "
+        "OR LOWER(bank_name) LIKE ?",
+        (*bank_names, *personal_name_patterns),
     ).fetchall():
         bank_id = bank["bank_id"]
         connection.execute(

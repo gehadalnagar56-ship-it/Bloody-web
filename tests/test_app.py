@@ -71,13 +71,13 @@ class BloodNetApiTests(unittest.TestCase):
         hospital_id = self.application._insert_id(
             connection,
             "INSERT INTO Hospitals (hospital_name, city) VALUES (?, ?)",
-            ("Habiba Fawzy", "Not set"),
+            ("Hosam Test Hospital", "Not set"),
             "hospital_id",
         )
         bank_id = self.application._insert_id(
             connection,
             "INSERT INTO Banks (bank_name, city) VALUES (?, ?)",
-            ("Habiba elsayed mohamed", "Not set"),
+            ("Yo Donation Center", "Not set"),
             "bank_id",
         )
         connection.commit()
