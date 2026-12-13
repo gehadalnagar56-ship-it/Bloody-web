@@ -17,9 +17,12 @@ accounts use the `STAFF_PASSWORD` environment variable (default:
 `Blood@123`); newly registered users choose their own passwords.
 
 Local development loads the sample network from
-`database/blood_bank_full.sql`. A fresh production database starts without demo
-organizations or requests. The app applies additive SQLite migrations at
-startup.
+`database/blood_bank_full.sql`. Production imports this bundled dataset into
+PostgreSQL once, without replacing the existing system-admin account or
+overwriting matching organizations, donors, or stock rows. Imported staff
+accounts remain pending approval and use `STAFF_PASSWORD`. This is a one-time
+seed import; it does not copy other records from a local SQLite database.
+The app applies additive SQLite migrations at startup.
 
 Run the API regression suite with:
 
@@ -62,7 +65,8 @@ Password recovery returns an unavailable response until SMTP is configured.
 Vercel Preview deployments intentionally use their own temporary SQLite
 database, even if the Neon integration provides `DATABASE_URL` there. Preview
 data is not persistent and cannot modify Production data. A new PostgreSQL
-database starts with the admin account and blood types; existing SQLite
-records are not copied automatically. Neon persists Production records across
-Vercel function restarts, while its free compute may scale to zero when idle.
-After deployment, verify that `/healthz` returns `{"ok": true}`.
+database starts with the admin account, blood types, and the bundled network
+dataset. Existing SQLite records are not copied automatically. Neon persists
+Production records across Vercel function restarts, while its free compute may
+scale to zero when idle. After deployment, verify that `/healthz` returns
+`{"ok": true}`.

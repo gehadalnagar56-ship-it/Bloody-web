@@ -121,5 +121,5 @@ CREATE TABLE Transfers (
     FOREIGN KEY (type_id) REFERENCES Blood_Types(type_id),
     FOREIGN KEY (created_by) REFERENCES Users(user_id),
     CHECK (quantity > 0),
-    CHECK (status IN ('Pending', 'Completed', 'Cancelled'))
+    CHECK (status IN ('Pending', 'Approved', 'Completed', 'Cancelled', 'Rejected'))
 );

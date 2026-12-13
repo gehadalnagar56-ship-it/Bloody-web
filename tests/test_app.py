@@ -344,6 +344,64 @@ class BloodNetApiTests(unittest.TestCase):
         )
         self.assertTrue(should_use_postgres("postgresql://example", False, "preview"))
 
+    def test_full_dataset_import_is_idempotent_and_preserves_admin(self):
+        connection = sqlite3.connect(":memory:")
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys = ON")
+        connection.executescript(
+            (self.application.BASE_DIR / "database" / "schema.sql").read_text(
+                encoding="utf-8"
+            )
+        )
+        admin_password_hash = self.application.generate_password_hash(
+            "preserve-existing-admin"
+        )
+        connection.execute(
+            """
+            INSERT INTO Users
+                (bank_id, hospital_id, username, password_hash, role, account_status)
+            VALUES (NULL, NULL, 'admin', ?, 'System_Admin', 'Approved')
+            """,
+            (admin_password_hash,),
+        )
+        connection.commit()
+
+        self.application._import_full_dataset(connection)
+        self.application._import_full_dataset(connection)
+
+        expected_counts = {
+            "Banks": 12,
+            "Hospitals": 16,
+            "Blood_Types": 8,
+            "Donors": 28,
+            "Users": 29,
+            "Bank_Stock": 96,
+            "Hospital_Stock": 128,
+            "Transfers": 12,
+        }
+        for table, expected_count in expected_counts.items():
+            actual_count = connection.execute(
+                "SELECT COUNT(*) FROM {}".format(table)
+            ).fetchone()[0]
+            self.assertEqual(actual_count, expected_count, table)
+
+        admin = connection.execute(
+            "SELECT password_hash FROM Users WHERE username = 'admin'"
+        ).fetchone()
+        self.assertEqual(admin["password_hash"], admin_password_hash)
+        imported_staff = connection.execute(
+            "SELECT password_hash, account_status FROM Users "
+            "WHERE username = 'bank_nbtc'"
+        ).fetchone()
+        self.assertEqual(imported_staff["account_status"], "Pending")
+        self.assertTrue(
+            self.application.check_password_hash(
+                imported_staff["password_hash"],
+                "test-staff-password",
+            )
+        )
+        connection.close()
+
     def test_request_lifecycle_and_donor_management(self):
         self.register_and_approve(
             "hospital1@example.com",

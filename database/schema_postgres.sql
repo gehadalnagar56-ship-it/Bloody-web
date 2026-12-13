@@ -104,5 +104,5 @@ CREATE TABLE IF NOT EXISTS Transfers (
     status TEXT NOT NULL DEFAULT 'Pending',
     created_at TEXT DEFAULT CURRENT_TIMESTAMP::text,
     CHECK (quantity > 0),
-    CHECK (status IN ('Pending', 'Completed', 'Cancelled'))
+    CHECK (status IN ('Pending', 'Approved', 'Completed', 'Cancelled', 'Rejected'))
 );
