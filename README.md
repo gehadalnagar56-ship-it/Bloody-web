@@ -44,6 +44,21 @@ environment:
 - `ADMIN_USERNAME=admin`
 - `STAFF_PASSWORD`: a unique staff password
 
+To enable password recovery, add these environment variables to Vercel
+Production and redeploy:
+
+- `ADMIN_RECOVERY_EMAIL`: mailbox used for the system administrator's recovery
+- `SMTP_HOST`, `SMTP_USERNAME`, and `SMTP_PASSWORD`: SMTP server credentials
+- `SMTP_PORT`: usually `587` for STARTTLS or `465` for implicit TLS
+- `SMTP_FROM`: optional sender address; defaults to `SMTP_USERNAME`
+
+Keep SMTP credentials and recovery settings in Vercel Secrets, not in source
+control. The reset flow emails a six-digit code that expires after 10 minutes,
+allows up to five code attempts, and limits each account to three requests per
+hour. Only a hash of each code is stored. Registered staff recover using their
+account email; the configured recovery email is mapped to the system admin.
+Password recovery returns an unavailable response until SMTP is configured.
+
 Vercel Preview deployments intentionally use their own temporary SQLite
 database, even if the Neon integration provides `DATABASE_URL` there. Preview
 data is not persistent and cannot modify Production data. A new PostgreSQL

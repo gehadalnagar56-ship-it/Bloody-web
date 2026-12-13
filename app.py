@@ -1,8 +1,13 @@
+import hashlib
+import hmac
 import os
 import re
 import secrets
+import smtplib
 import sqlite3
-from datetime import timedelta
+import ssl
+from datetime import datetime, timedelta, timezone
+from email.message import EmailMessage
 from pathlib import Path
 
 from flask import Flask, jsonify, redirect, request, send_from_directory, session
@@ -41,6 +46,12 @@ ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "admin123")
 STAFF_PASSWORD = os.environ.get("STAFF_PASSWORD", "Blood@123")
 SECRET_KEY = os.environ.get("BLOODNET_SECRET_KEY")
 EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+ADMIN_RECOVERY_EMAIL = os.environ.get("ADMIN_RECOVERY_EMAIL", "").strip().lower()
+SMTP_HOST = os.environ.get("SMTP_HOST", "").strip()
+SMTP_PORT = int(os.environ.get("SMTP_PORT", "587"))
+SMTP_USERNAME = os.environ.get("SMTP_USERNAME", "").strip()
+SMTP_PASSWORD = os.environ.get("SMTP_PASSWORD", "")
+SMTP_FROM = os.environ.get("SMTP_FROM", SMTP_USERNAME).strip()
 DEMO_ACCOUNTS = {
     "blood_admin": ("Blood@2026", "Bank_Staff"),
     "network_admin": ("Network@2026", "Bank_Staff"),
@@ -53,6 +64,10 @@ if not ADMIN_USERNAME:
     raise RuntimeError("ADMIN_USERNAME cannot be empty.")
 if APP_ENV not in ("development", "production"):
     raise RuntimeError("APP_ENV must be either 'development' or 'production'.")
+if ADMIN_RECOVERY_EMAIL and not EMAIL_PATTERN.fullmatch(ADMIN_RECOVERY_EMAIL):
+    raise RuntimeError("ADMIN_RECOVERY_EMAIL must be a valid email address.")
+if not 1 <= SMTP_PORT <= 65535:
+    raise RuntimeError("SMTP_PORT must be between 1 and 65535.")
 if IS_PRODUCTION:
     if not SECRET_KEY or len(SECRET_KEY) < 32:
         raise RuntimeError("Set BLOODNET_SECRET_KEY to a random value of at least 32 characters.")
@@ -192,6 +207,94 @@ def _migrate_database(connection):
         "CREATE INDEX IF NOT EXISTS idx_requests_status_date "
         "ON Requests (status, request_date)"
     )
+    if IS_POSTGRES:
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS Password_Reset_Codes (
+                reset_id SERIAL PRIMARY KEY,
+                user_id INTEGER NOT NULL REFERENCES Users(user_id) ON DELETE CASCADE,
+                code_hash TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                expires_at TEXT NOT NULL,
+                attempts INTEGER NOT NULL DEFAULT 0,
+                used INTEGER NOT NULL DEFAULT 0
+            )
+            """
+        )
+    else:
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS Password_Reset_Codes (
+                reset_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                user_id INTEGER NOT NULL REFERENCES Users(user_id) ON DELETE CASCADE,
+                code_hash TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                expires_at TEXT NOT NULL,
+                attempts INTEGER NOT NULL DEFAULT 0,
+                used INTEGER NOT NULL DEFAULT 0
+            )
+            """
+        )
+    connection.execute(
+        "CREATE INDEX IF NOT EXISTS idx_password_reset_user_created "
+        "ON Password_Reset_Codes (user_id, created_at)"
+    )
+
+
+def _password_reset_code_hash(code):
+    return hmac.new(
+        str(app.secret_key).encode("utf-8"),
+        code.encode("ascii"),
+        hashlib.sha256,
+    ).hexdigest()
+
+
+def _find_password_reset_user(connection, email):
+    if ADMIN_RECOVERY_EMAIL and email == ADMIN_RECOVERY_EMAIL:
+        admin = connection.execute(
+            "SELECT user_id FROM Users WHERE role = 'System_Admin' "
+            "ORDER BY user_id LIMIT 1"
+        ).fetchone()
+        if admin is not None:
+            return admin
+    return connection.execute(
+        "SELECT user_id FROM Users WHERE LOWER(username) = ? LIMIT 1",
+        (email,),
+    ).fetchone()
+
+
+def _email_delivery_configured():
+    return all((SMTP_HOST, SMTP_USERNAME, SMTP_PASSWORD, SMTP_FROM))
+
+
+def _send_password_reset_email(recipient, code):
+    if not _email_delivery_configured():
+        raise RuntimeError("Password reset email delivery is not configured.")
+
+    message = EmailMessage()
+    message["Subject"] = "Your Bloody Web password reset code"
+    message["From"] = SMTP_FROM
+    message["To"] = recipient
+    message.set_content(
+        "Your Bloody Web password reset code is {}.\n"
+        "It expires in 10 minutes. If you did not request this, ignore this email."
+        .format(code)
+    )
+
+    if SMTP_PORT == 465:
+        with smtplib.SMTP_SSL(
+            SMTP_HOST,
+            SMTP_PORT,
+            timeout=10,
+            context=ssl.create_default_context(),
+        ) as server:
+            server.login(SMTP_USERNAME, SMTP_PASSWORD)
+            server.send_message(message)
+    else:
+        with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=10) as server:
+            server.starttls(context=ssl.create_default_context())
+            server.login(SMTP_USERNAME, SMTP_PASSWORD)
+            server.send_message(message)
 
 
 def init_db():
@@ -581,6 +684,180 @@ def register():
         connection.close()
 
     return jsonify({"ok": True, "message": "Account created and waiting for approval."}), 201
+
+
+@app.post("/api/password-reset/request")
+def request_password_reset():
+    if not _email_delivery_configured():
+        return jsonify({
+            "ok": False,
+            "message": "Password recovery is not available until email delivery is configured.",
+        }), 503
+
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        data = request.form
+    email = str(data.get("email") or "").strip().lower()
+    if not EMAIL_PATTERN.fullmatch(email):
+        return jsonify({"ok": False, "message": "Enter a valid email address."}), 400
+
+    connection = get_db()
+    try:
+        user = _find_password_reset_user(connection, email)
+        if user is None:
+            return jsonify({
+                "ok": True,
+                "message": "If an account exists for that email, a reset code has been sent.",
+            })
+
+        now = datetime.now(timezone.utc)
+        created_at = now.isoformat()
+        expires_at = (now + timedelta(minutes=10)).isoformat()
+        rate_limit_start = (now - timedelta(hours=1)).isoformat()
+        recent_codes = connection.execute(
+            "SELECT COUNT(*) AS code_count FROM Password_Reset_Codes "
+            "WHERE user_id = ? AND created_at >= ?",
+            (user["user_id"], rate_limit_start),
+        ).fetchone()["code_count"]
+        if recent_codes >= 3:
+            return jsonify({
+                "ok": True,
+                "message": "If an account exists for that email, a reset code has been sent.",
+            })
+
+        code = "{:06d}".format(secrets.randbelow(1_000_000))
+        connection.execute(
+            "UPDATE Password_Reset_Codes SET used = 1 "
+            "WHERE user_id = ? AND used = 0",
+            (user["user_id"],),
+        )
+        reset_id = _insert_id(
+            connection,
+            """
+            INSERT INTO Password_Reset_Codes
+                (user_id, code_hash, created_at, expires_at, attempts, used)
+            VALUES (?, ?, ?, ?, 0, 0)
+            """,
+            (
+                user["user_id"],
+                _password_reset_code_hash(code),
+                created_at,
+                expires_at,
+            ),
+            "reset_id",
+        )
+        connection.commit()
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
+
+    try:
+        _send_password_reset_email(email, code)
+    except (OSError, smtplib.SMTPException):
+        app.logger.exception(
+            "Password reset email delivery failed for user_id=%s",
+            user["user_id"],
+        )
+        connection = get_db()
+        try:
+            connection.execute(
+                "UPDATE Password_Reset_Codes SET used = 1 WHERE reset_id = ?",
+                (reset_id,),
+            )
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            connection.close()
+        return jsonify({
+            "ok": False,
+            "message": "We could not send the reset code right now. Try again later.",
+        }), 503
+
+    return jsonify({
+        "ok": True,
+        "message": "If an account exists for that email, a reset code has been sent.",
+    })
+
+
+@app.post("/api/password-reset/confirm")
+def confirm_password_reset():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        data = request.form
+    email = str(data.get("email") or "").strip().lower()
+    code = str(data.get("code") or "").strip()
+    new_password = str(data.get("new_password") or "")
+    if (
+        not EMAIL_PATTERN.fullmatch(email)
+        or not re.fullmatch(r"\d{6}", code)
+        or len(new_password) < 8
+        or len(new_password) > 128
+    ):
+        return jsonify({
+            "ok": False,
+            "message": "Enter a valid email, six-digit code, and password of at least 8 characters.",
+        }), 400
+
+    connection = get_db()
+    try:
+        user = _find_password_reset_user(connection, email)
+        if user is None:
+            return jsonify({
+                "ok": False,
+                "message": "The reset code is invalid or expired.",
+            }), 400
+
+        now = datetime.now(timezone.utc).isoformat()
+        lock_clause = " FOR UPDATE" if IS_POSTGRES else ""
+        reset = connection.execute(
+            "SELECT reset_id, code_hash, attempts FROM Password_Reset_Codes "
+            "WHERE user_id = ? AND used = 0 AND expires_at > ? "
+            "ORDER BY created_at DESC, reset_id DESC LIMIT 1" + lock_clause,
+            (user["user_id"], now),
+        ).fetchone()
+        if reset is None:
+            return jsonify({
+                "ok": False,
+                "message": "The reset code is invalid or expired.",
+            }), 400
+
+        if not hmac.compare_digest(
+            reset["code_hash"],
+            _password_reset_code_hash(code),
+        ):
+            attempts = reset["attempts"] + 1
+            connection.execute(
+                "UPDATE Password_Reset_Codes SET attempts = ?, used = ? "
+                "WHERE reset_id = ?",
+                (attempts, 1 if attempts >= 5 else 0, reset["reset_id"]),
+            )
+            connection.commit()
+            return jsonify({
+                "ok": False,
+                "message": "The reset code is invalid or expired.",
+            }), 400
+
+        connection.execute(
+            "UPDATE Users SET password_hash = ? WHERE user_id = ?",
+            (generate_password_hash(new_password), user["user_id"]),
+        )
+        connection.execute(
+            "UPDATE Password_Reset_Codes SET used = 1 "
+            "WHERE user_id = ? AND used = 0",
+            (user["user_id"],),
+        )
+        connection.commit()
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.close()
+
+    return jsonify({"ok": True, "message": "Password reset successfully."})
 
 
 @app.get("/api/session")

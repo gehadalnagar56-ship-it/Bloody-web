@@ -167,12 +167,166 @@ document.getElementById("backToLogin").onclick = function () {
 };
 document.getElementById("forgot").onclick = function (event) {
   event.preventDefault();
+  resetForgotFlow();
   showPage("forgot");
   window.location.hash = "forgot";
 };
 document.getElementById("backToLoginFromForgot").onclick = function () {
+  resetForgotFlow();
   showPage("login");
   window.location.hash = "login";
+};
+var forgotRequestForm = document.getElementById("forgotRequestForm");
+var forgotCodeStep = document.getElementById("forgotCodeStep");
+var forgotResetForm = document.getElementById("forgotResetForm");
+var forgotEmail = document.getElementById("forgotEmail");
+var forgotEmailError = document.getElementById("forgotEmailError");
+var forgotSubtitle = document.getElementById("forgotSubtitle");
+var forgotNotice = document.getElementById("forgotNotice");
+var resetCode = document.getElementById("resetCode");
+var resetCodeError = document.getElementById("resetCodeError");
+var newPassword = document.getElementById("newPassword");
+var newPasswordError = document.getElementById("newPasswordError");
+var confirmNewPassword = document.getElementById("confirmNewPassword");
+var confirmNewPasswordError = document.getElementById("confirmNewPasswordError");
+var resetEmail = "";
+function resetForgotFlow() {
+  forgotRequestForm.reset();
+  forgotResetForm.reset();
+  forgotRequestForm.hidden = false;
+  forgotCodeStep.hidden = true;
+  forgotEmail.value = "";
+  resetEmail = "";
+  forgotSubtitle.textContent = "Enter the email address linked to your account. We will email you a reset code.";
+  forgotNotice.textContent = "";
+  setError(forgotEmail, "", forgotEmailError);
+  setError(resetCode, "", resetCodeError);
+  setError(newPassword, "", newPasswordError);
+  setError(confirmNewPassword, "", confirmNewPasswordError);
+}
+function requestResetCode(emailAddress) {
+  return fetch("/api/password-reset/request", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email: emailAddress })
+  }).then(function (response) {
+    return response.json().then(function (body) {
+      if (!response.ok) {
+        throw new Error(body.message || "Could not send the reset code.");
+      }
+      return body;
+    });
+  });
+}
+forgotRequestForm.onsubmit = function (event) {
+  event.preventDefault();
+  var emailText = forgotEmail.value.trim();
+  var emailMessage = validEmail(emailText);
+  setError(forgotEmail, emailMessage, forgotEmailError);
+  if (emailMessage != "") {
+    return;
+  }
+
+  var submitButton = forgotRequestForm.querySelector('button[type="submit"]');
+  submitButton.disabled = true;
+  requestResetCode(emailText)
+    .then(function (body) {
+      resetEmail = emailText;
+      forgotNotice.textContent = body.message;
+      forgotRequestForm.hidden = true;
+      forgotCodeStep.hidden = false;
+    })
+    .catch(function (error) {
+      forgotSubtitle.textContent = error.message;
+    })
+    .then(function () {
+      submitButton.disabled = false;
+    });
+};
+document.getElementById("resendResetCode").onclick = function () {
+  var resendButton = this;
+  resendButton.disabled = true;
+  requestResetCode(resetEmail)
+    .then(function (body) {
+      forgotNotice.textContent = body.message;
+    })
+    .catch(function (error) {
+      forgotNotice.textContent = error.message;
+    })
+    .then(function () {
+      resendButton.disabled = false;
+    });
+};
+forgotResetForm.onsubmit = function (event) {
+  event.preventDefault();
+  var codeText = resetCode.value.trim();
+  var valid = true;
+  if (!/^\d{6}$/.test(codeText)) {
+    setError(resetCode, "Enter the six-digit code from your email.", resetCodeError);
+    valid = false;
+  } else {
+    setError(resetCode, "", resetCodeError);
+  }
+  if (newPassword.value.length < 8) {
+    setError(newPassword, "Password must be at least 8 characters.", newPasswordError);
+    valid = false;
+  } else {
+    setError(newPassword, "", newPasswordError);
+  }
+  if (confirmNewPassword.value != newPassword.value) {
+    setError(confirmNewPassword, "Passwords do not match.", confirmNewPasswordError);
+    valid = false;
+  } else {
+    setError(confirmNewPassword, "", confirmNewPasswordError);
+  }
+  if (!valid) {
+    return;
+  }
+
+  var submitButton = forgotResetForm.querySelector('button[type="submit"]');
+  submitButton.disabled = true;
+  fetch("/api/password-reset/confirm", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      email: resetEmail,
+      code: codeText,
+      new_password: newPassword.value
+    })
+  })
+    .then(function (response) {
+      return response.json().then(function (body) {
+        if (!response.ok) {
+          throw new Error(body.message || "Could not reset the password.");
+        }
+        return body;
+      });
+    })
+    .then(function (body) {
+      showToast(body.message);
+      resetForgotFlow();
+      showPage("login");
+      window.location.hash = "login";
+    })
+    .catch(function (error) {
+      forgotNotice.textContent = error.message;
+    })
+    .then(function () {
+      submitButton.disabled = false;
+    });
+};
+forgotEmail.oninput = function () {
+  setError(forgotEmail, "", forgotEmailError);
+  forgotSubtitle.textContent = "Enter the email address linked to your account. We will email you a reset code.";
+};
+resetCode.oninput = function () {
+  setError(resetCode, "", resetCodeError);
+};
+newPassword.oninput = function () {
+  setError(newPassword, "", newPasswordError);
+};
+confirmNewPassword.oninput = function () {
+  setError(confirmNewPassword, "", confirmNewPasswordError);
 };
 var registerForm = document.getElementById("registerForm");
 var registerPassword = document.getElementById("registerPassword");

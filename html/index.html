@@ -146,7 +146,47 @@
 
     <section class="form-side forgot-side">
       <h2>Forgot Password?</h2>
-      <p class="subtitle">Password reset email is not configured. Contact your system administrator for help.</p>
+      <p class="subtitle" id="forgotSubtitle">Enter the email address linked to your account. We will email you a reset code.</p>
+
+      <form id="forgotRequestForm" novalidate>
+        <div class="field-group">
+          <div class="field">
+            <i class="fa-solid fa-envelope" aria-hidden="true"></i>
+            <input type="email" id="forgotEmail" placeholder="Email Address" autocomplete="email" />
+          </div>
+          <p class="error" id="forgotEmailError" role="alert"></p>
+        </div>
+        <button type="submit" class="btn btn-primary forgot-submit">Send reset code</button>
+      </form>
+
+      <div id="forgotCodeStep" hidden>
+        <p class="subtitle" id="forgotNotice" role="status" aria-live="polite"></p>
+        <form id="forgotResetForm" novalidate>
+          <div class="field-group">
+            <div class="field">
+              <i class="fa-solid fa-key" aria-hidden="true"></i>
+              <input type="text" id="resetCode" placeholder="6-digit code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" />
+            </div>
+            <p class="error" id="resetCodeError" role="alert"></p>
+          </div>
+          <div class="field-group">
+            <div class="field">
+              <i class="fa-solid fa-lock" aria-hidden="true"></i>
+              <input type="password" id="newPassword" placeholder="New Password" autocomplete="new-password" maxlength="128" />
+            </div>
+            <p class="error" id="newPasswordError" role="alert"></p>
+          </div>
+          <div class="field-group">
+            <div class="field">
+              <i class="fa-solid fa-lock" aria-hidden="true"></i>
+              <input type="password" id="confirmNewPassword" placeholder="Confirm New Password" autocomplete="new-password" maxlength="128" />
+            </div>
+            <p class="error" id="confirmNewPasswordError" role="alert"></p>
+          </div>
+          <button type="submit" class="btn btn-primary forgot-submit">Reset password</button>
+        </form>
+        <button type="button" class="text-button forgot-resend" id="resendResetCode">Send a new code</button>
+      </div>
 
       <p class="login-link">
         <button type="button" class="text-button" id="backToLoginFromForgot">

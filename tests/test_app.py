@@ -123,6 +123,190 @@ class BloodNetApiTests(unittest.TestCase):
         self.assertEqual(guest.get("/api/profile").status_code, 401)
         self.assertEqual(guest.get("/api/admin/dashboard").status_code, 403)
 
+    def test_password_reset_changes_password_and_consumes_code(self):
+        sent_codes = []
+        with (
+            mock.patch.object(
+                self.application,
+                "ADMIN_RECOVERY_EMAIL",
+                "admin-recovery@example.com",
+            ),
+            mock.patch.object(
+                self.application,
+                "_email_delivery_configured",
+                return_value=True,
+            ),
+            mock.patch.object(
+                self.application,
+                "_send_password_reset_email",
+                side_effect=lambda recipient, code: sent_codes.append((recipient, code)),
+            ),
+        ):
+            request_response = self.client.post(
+                "/api/password-reset/request",
+                json={"email": "admin-recovery@example.com"},
+            )
+            self.assertEqual(request_response.status_code, 200)
+            self.assertEqual(len(sent_codes), 1)
+            self.assertEqual(sent_codes[0][0], "admin-recovery@example.com")
+
+            confirmation = {
+                "email": "admin-recovery@example.com",
+                "code": sent_codes[0][1],
+                "new_password": "updated-admin-password",
+            }
+            response = self.client.post(
+                "/api/password-reset/confirm",
+                json=confirmation,
+            )
+            self.assertEqual(response.status_code, 200, response.get_json())
+            self.assertEqual(
+                self.client.post(
+                    "/api/password-reset/confirm",
+                    json=confirmation,
+                ).status_code,
+                400,
+            )
+
+        guest = self.application.app.test_client()
+        old_password_response = guest.post(
+            "/api/login",
+            json={
+                "username": "test-admin",
+                "password": "test-admin-password",
+            },
+        )
+        self.assertEqual(old_password_response.status_code, 401)
+        new_password_response = guest.post(
+            "/api/login",
+            json={
+                "username": "test-admin",
+                "password": "updated-admin-password",
+            },
+        )
+        self.assertEqual(new_password_response.status_code, 200)
+
+    def test_password_reset_rejects_five_wrong_codes(self):
+        sent_codes = []
+        with (
+            mock.patch.object(
+                self.application,
+                "ADMIN_RECOVERY_EMAIL",
+                "admin-recovery@example.com",
+            ),
+            mock.patch.object(
+                self.application,
+                "_email_delivery_configured",
+                return_value=True,
+            ),
+            mock.patch.object(
+                self.application,
+                "_send_password_reset_email",
+                side_effect=lambda recipient, code: sent_codes.append(code),
+            ),
+        ):
+            request_response = self.client.post(
+                "/api/password-reset/request",
+                json={"email": "admin-recovery@example.com"},
+            )
+            self.assertEqual(request_response.status_code, 200)
+            wrong_code = "000000" if sent_codes[0] != "000000" else "000001"
+            for attempt in range(5):
+                response = self.client.post(
+                    "/api/password-reset/confirm",
+                    json={
+                        "email": "admin-recovery@example.com",
+                        "code": wrong_code,
+                        "new_password": "updated-admin-password",
+                    },
+                )
+                self.assertEqual(response.status_code, 400)
+
+            correct_code_response = self.client.post(
+                "/api/password-reset/confirm",
+                json={
+                    "email": "admin-recovery@example.com",
+                    "code": sent_codes[0],
+                    "new_password": "updated-admin-password",
+                },
+            )
+            self.assertEqual(correct_code_response.status_code, 400)
+
+    def test_password_reset_rejects_expired_code(self):
+        sent_codes = []
+        with (
+            mock.patch.object(
+                self.application,
+                "ADMIN_RECOVERY_EMAIL",
+                "admin-recovery@example.com",
+            ),
+            mock.patch.object(
+                self.application,
+                "_email_delivery_configured",
+                return_value=True,
+            ),
+            mock.patch.object(
+                self.application,
+                "_send_password_reset_email",
+                side_effect=lambda recipient, code: sent_codes.append(code),
+            ),
+        ):
+            request_response = self.client.post(
+                "/api/password-reset/request",
+                json={"email": "admin-recovery@example.com"},
+            )
+            self.assertEqual(request_response.status_code, 200)
+
+            connection = sqlite3.connect(self.application.DATABASE_PATH)
+            try:
+                connection.execute(
+                    "UPDATE Password_Reset_Codes SET expires_at = ?",
+                    ("2000-01-01T00:00:00+00:00",),
+                )
+                connection.commit()
+            finally:
+                connection.close()
+
+            response = self.client.post(
+                "/api/password-reset/confirm",
+                json={
+                    "email": "admin-recovery@example.com",
+                    "code": sent_codes[0],
+                    "new_password": "updated-admin-password",
+                },
+            )
+        self.assertEqual(response.status_code, 400)
+
+    def test_password_reset_hides_unknown_accounts_and_requires_email_config(self):
+        guest = self.application.app.test_client()
+        unavailable = guest.post(
+            "/api/password-reset/request",
+            json={"email": "admin-recovery@example.com"},
+        )
+        self.assertEqual(unavailable.status_code, 503)
+
+        with (
+            mock.patch.object(
+                self.application,
+                "_email_delivery_configured",
+                return_value=True,
+            ),
+            mock.patch.object(
+                self.application,
+                "_send_password_reset_email",
+            ) as send_email,
+        ):
+            response = guest.post(
+                "/api/password-reset/request",
+                json={"email": "not-registered@example.com"},
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.get_json()["message"],
+            "If an account exists for that email, a reset code has been sent.",
+        )
+        send_email.assert_not_called()
+
     def test_postgres_adapter_translates_placeholders_and_returns_ids(self):
         raw_connection = mock.Mock()
         raw_connection.execute.return_value.fetchone.return_value = {"donor_id": 42}

@@ -425,6 +425,7 @@ body {
 .forgot-side {
   justify-content: center;
   padding: 48px 56px;
+  overflow-y: auto;
 }
 
 .forgot-side h2 {
@@ -439,6 +440,12 @@ body {
 
 .forgot-submit {
   margin-top: 18px;
+}
+
+.forgot-resend {
+  display: block;
+  margin: 14px auto 0;
+  color: var(--red);
 }
 
 .forgot-side .login-link {
