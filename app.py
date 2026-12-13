@@ -10,10 +10,16 @@ from werkzeug.security import check_password_hash, generate_password_hash
 
 
 BASE_DIR = Path(__file__).resolve().parent
+IS_VERCEL = bool(os.environ.get("VERCEL"))
 DATABASE_PATH = Path(
-    os.environ.get("DATABASE_PATH", str(BASE_DIR / "instance" / "bloodnet.db"))
+    os.environ.get(
+        "DATABASE_PATH",
+        str(Path("/tmp/bloodnet.db") if IS_VERCEL else BASE_DIR / "instance" / "bloodnet.db"),
+    )
 )
-APP_ENV = os.environ.get("APP_ENV", "development").strip().lower()
+APP_ENV = os.environ.get(
+    "APP_ENV", "production" if IS_VERCEL else "development"
+).strip().lower()
 IS_PRODUCTION = APP_ENV == "production"
 ADMIN_USERNAME = os.environ.get("ADMIN_USERNAME", "admin").strip()
 ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "admin123")

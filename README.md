@@ -29,18 +29,19 @@ python -m unittest discover -s tests -v
 
 ## Deployment
 
-The Render Blueprint uses the free web-service plan and provides a stable
-`onrender.com` URL after deployment. Free services can sleep when idle, and
-their filesystem is temporary, so the SQLite database can be lost when the
-service restarts or is redeployed. Use a paid service with a persistent disk
-before storing data that must be retained.
+Vercel detects the Flask application from `app.py` and `requirements.txt`.
+Import the GitHub repository into Vercel to get a stable `vercel.app` URL.
+Before deploying, add these environment variables in the Vercel project:
 
-To deploy, push this repository to GitHub, create a Render Blueprint from the
-repository using `render.yaml`, and apply it. Production requires
-`APP_ENV=production`, a random `BLOODNET_SECRET_KEY` (at least 32 characters),
-and an `ADMIN_PASSWORD` of at least 12 characters; the Blueprint generates
-these secrets. Retrieve the generated `ADMIN_PASSWORD` from the service's
-environment settings and sign in as `admin`. A new production database
-contains only the administrator and blood types, so register and approve the
-real organizations after deployment. Verify that `/healthz` returns
-`{"ok": true}` before sharing the service URL.
+- `APP_ENV=production`
+- `BLOODNET_SECRET_KEY`: a random value of at least 32 characters
+- `ADMIN_PASSWORD`: a unique password of at least 12 characters
+- `ADMIN_USERNAME=admin`
+- `STAFF_PASSWORD`: a unique staff password
+
+The app uses `/tmp/bloodnet.db` on Vercel. Vercel's filesystem is temporary,
+and serverless instances do not share SQLite files, so database changes may be
+lost or appear inconsistent between requests. Use a managed database before
+storing real organization or donor data. After deployment, verify that
+`/healthz` returns `{"ok": true}` and retrieve the service URL from the Vercel
+project dashboard.
