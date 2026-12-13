@@ -418,7 +418,7 @@ class BloodNetApiTests(unittest.TestCase):
             "Banks": 12,
             "Hospitals": 16,
             "Blood_Types": 8,
-            "Donors": 28,
+            "Donors": 0,
             "Users": 29,
             "Bank_Stock": 96,
             "Hospital_Stock": 128,

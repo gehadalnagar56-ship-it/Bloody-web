@@ -276,36 +276,6 @@ INSERT INTO Blood_Types (type_name) VALUES
 ('O+'),
 ('O-');
 
-INSERT INTO Donors (donor_name, phone) VALUES
-('Mostafa Youssef Ibrahim', '+201199869879'),
-('Fatma Mostafa El-Sayed', '+201014170753'),
-('Amr Omar Gaber', '+201268151884'),
-('Khaled Hassan Mansour', '+201205576169'),
-('Salma Hassan Ibrahim', '+201589768469'),
-('Mariam Ali El-Sayed', '+201120819672'),
-('Mariam Mostafa Ibrahim', '+201578486488'),
-('Esraa Hassan Soliman', '+201534400297'),
-('Nada Ali Khalil', '+201234778768'),
-('Rania Ahmed Nasr', '+201271784726'),
-('Sara Ibrahim Khalil', '+201047513627'),
-('Ahmed Mohamed El-Sayed', '+201598193319'),
-('Mohamed Amr Farouk', '+201220599728'),
-('Hassan Hassan Mansour', '+201216229486'),
-('Amr Amr Mansour', '+201160161055'),
-('Yasmin Ahmed El-Sayed', '+201554751779'),
-('Heba Amr El-Shafei', '+201198369579'),
-('Hassan Tarek Hassan', '+201503208073'),
-('Mariam Ibrahim El-Sayed', '+201183822264'),
-('Hossam Ali Fouad', '+201064252477'),
-('Yasmin Hossam Fouad', '+201272587718'),
-('Nada Ali Farouk', '+201033017568'),
-('Nada Hossam El-Shafei', '+201052589831'),
-('Heba Ibrahim Farouk', '+201194948214'),
-('Mostafa Karim El-Shafei', '+201005218549'),
-('Sara Mohamed Nasr', '+201224410646'),
-('Ahmed Ahmed Ibrahim', '+201104118955'),
-('Yasmin Hassan Abdel Rahman', '+201559397615');
-
 INSERT INTO Users (username, password_hash, role, bank_id, hospital_id, account_status)
 SELECT v.username, v.password_hash, v.role, b.bank_id, h.hospital_id,
        CASE WHEN v.role = 'System_Admin' THEN 'Approved' ELSE 'Pending' END
