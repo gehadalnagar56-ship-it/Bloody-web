@@ -59,6 +59,34 @@ DEMO_ACCOUNTS = {
     "hospital_admin": ("Hospital@2026", "Hospital_Staff"),
     "system_admin": ("System@2026", "System_Admin"),
 }
+PRODUCTION_ADMIN_PASSWORD_ENV_VARS = {
+    "blood_admin": "BLOOD_ADMIN_PASSWORD",
+    "network_admin": "NETWORK_ADMIN_PASSWORD",
+    "center_admin": "CENTER_ADMIN_PASSWORD",
+    "hospital_admin": "HOSPITAL_ADMIN_PASSWORD",
+    "system_admin": "SYSTEM_ADMIN_PASSWORD",
+}
+PRODUCTION_ADMIN_PASSWORDS = {
+    username: os.environ.get(environment_variable, "")
+    for username, environment_variable in PRODUCTION_ADMIN_PASSWORD_ENV_VARS.items()
+}
+
+
+def _validate_production_admin_passwords(passwords):
+    configured_passwords = [password for password in passwords.values() if password]
+    if not configured_passwords:
+        return
+    if len(configured_passwords) != len(passwords):
+        raise RuntimeError(
+            "Set passwords for all five additional admins before enabling them."
+        )
+    if any(len(password) < 16 for password in configured_passwords):
+        raise RuntimeError(
+            "Each additional admin password must be at least 16 characters."
+        )
+    if len(set(configured_passwords)) != len(configured_passwords):
+        raise RuntimeError("Each additional admin must have a unique password.")
+
 
 if not ADMIN_USERNAME:
     raise RuntimeError("ADMIN_USERNAME cannot be empty.")
@@ -75,6 +103,8 @@ if IS_PRODUCTION:
         raise RuntimeError("Set ADMIN_USERNAME and an ADMIN_PASSWORD of at least 12 characters.")
     if IS_VERCEL and not DATABASE_URL:
         raise RuntimeError("Set DATABASE_URL to a persistent PostgreSQL database on Vercel.")
+    if IS_POSTGRES:
+        _validate_production_admin_passwords(PRODUCTION_ADMIN_PASSWORDS)
 
 app = Flask(__name__)
 app.secret_key = SECRET_KEY or secrets.token_hex(32)
@@ -146,6 +176,42 @@ def _insert_id(connection, query, parameters, id_column):
         ).fetchone()
         return row[id_column]
     return connection.execute(query, parameters).lastrowid
+
+
+def _sync_production_admin_accounts(connection, accounts):
+    for username, password in accounts.items():
+        if username == ADMIN_USERNAME:
+            raise RuntimeError(
+                "An additional admin username cannot match ADMIN_USERNAME."
+            )
+
+        password_hash = generate_password_hash(password)
+        existing = connection.execute(
+            "SELECT user_id FROM Users WHERE username = ?",
+            (username,),
+        ).fetchone()
+        if existing is None:
+            _insert_id(
+                connection,
+                """
+                INSERT INTO Users
+                    (bank_id, hospital_id, username, password_hash,
+                     role, account_status)
+                VALUES (NULL, NULL, ?, ?, 'System_Admin', 'Approved')
+                """,
+                (username, password_hash),
+                "user_id",
+            )
+        else:
+            connection.execute(
+                """
+                UPDATE Users
+                SET bank_id = NULL, hospital_id = NULL, password_hash = ?,
+                    role = 'System_Admin', account_status = 'Approved'
+                WHERE user_id = ?
+                """,
+                (password_hash, existing["user_id"]),
+            )
 
 
 def _is_valid_phone(value):
@@ -651,6 +717,12 @@ def init_db():
             "UPDATE Users SET password_hash = ? WHERE user_id = ?",
             (generate_password_hash(ADMIN_PASSWORD), admin["user_id"]),
         )
+        if (
+            IS_POSTGRES
+            and IS_PRODUCTION
+            and any(PRODUCTION_ADMIN_PASSWORDS.values())
+        ):
+            _sync_production_admin_accounts(connection, PRODUCTION_ADMIN_PASSWORDS)
         connection.execute(
             "UPDATE Users SET password_hash = ? "
             "WHERE role IN ('Bank_Staff', 'Hospital_Staff') AND username NOT LIKE ?",
@@ -818,16 +890,9 @@ def login():
     ).fetchone()
     connection.close()
 
-    demo_account = DEMO_ACCOUNTS.get(username)
-    password_is_valid = (
-        demo_account is not None
-        and secrets.compare_digest(
-            password.encode("utf-8"),
-            demo_account[0].encode("utf-8"),
-        )
-    ) or (
-        user is not None
-        and check_password_hash(user["password_hash"], password)
+    password_is_valid = user is not None and check_password_hash(
+        user["password_hash"],
+        password,
     )
     if user is None or not password_is_valid:
         return jsonify({"ok": False, "message": "Invalid username or password."}), 401

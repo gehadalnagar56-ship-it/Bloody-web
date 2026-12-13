@@ -47,6 +47,15 @@ environment:
 - `ADMIN_USERNAME=admin`
 - `STAFF_PASSWORD`: a unique staff password
 
+The additional `blood_admin`, `network_admin`, `center_admin`,
+`hospital_admin`, and `system_admin` Production accounts are disabled unless
+you set all five of these as unique Vercel Production Secrets:
+`BLOOD_ADMIN_PASSWORD`, `NETWORK_ADMIN_PASSWORD`, `CENTER_ADMIN_PASSWORD`,
+`HOSPITAL_ADMIN_PASSWORD`, and `SYSTEM_ADMIN_PASSWORD`. Use passwords of at
+least 16 characters, then redeploy. These accounts are created as approved
+`System_Admin` users, and password changes in the secrets are applied at
+startup. The built-in demo passwords are for local development only.
+
 To enable password recovery, add these environment variables to Vercel
 Production and redeploy:
 

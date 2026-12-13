@@ -402,6 +402,90 @@ class BloodNetApiTests(unittest.TestCase):
         )
         connection.close()
 
+    def test_production_admin_accounts_are_created_as_approved_admins(self):
+        admin_passwords = {
+            "blood_admin": "Unique-BloodAdmin-Password-2026",
+            "network_admin": "Unique-NetworkAdmin-Password-2026",
+            "center_admin": "Unique-CenterAdmin-Password-2026",
+            "hospital_admin": "Unique-HospitalAdmin-Password-2026",
+            "system_admin": "Unique-SystemAdmin-Password-2026",
+        }
+        with self.assertRaises(RuntimeError):
+            self.application._validate_production_admin_passwords(
+                {"blood_admin": admin_passwords["blood_admin"], "network_admin": ""}
+            )
+        with self.assertRaises(RuntimeError):
+            self.application._validate_production_admin_passwords(
+                {username: "same-password-for-all-2026" for username in admin_passwords}
+            )
+        with self.assertRaises(RuntimeError):
+            self.application._validate_production_admin_passwords(
+                {username: "short-password" for username in admin_passwords}
+            )
+
+        with self.application.app.app_context():
+            connection = self.application.get_db()
+            admin = connection.execute(
+                "SELECT password_hash FROM Users WHERE username = 'test-admin'"
+            ).fetchone()
+            original_admin_password_hash = admin["password_hash"]
+            connection.execute(
+                """
+                UPDATE Users
+                SET role = 'Bank_Staff', account_status = 'Pending'
+                WHERE username = 'blood_admin'
+                """
+            )
+
+            self.application._sync_production_admin_accounts(
+                connection, admin_passwords
+            )
+            self.application._sync_production_admin_accounts(
+                connection, admin_passwords
+            )
+            connection.commit()
+
+            for username, password in admin_passwords.items():
+                user = connection.execute(
+                    "SELECT password_hash, role, account_status FROM Users "
+                    "WHERE username = ?",
+                    (username,),
+                ).fetchone()
+                self.assertEqual(user["role"], "System_Admin")
+                self.assertEqual(user["account_status"], "Approved")
+                self.assertTrue(
+                    self.application.check_password_hash(
+                        user["password_hash"],
+                        password,
+                    )
+                )
+            remaining_admin = connection.execute(
+                "SELECT password_hash FROM Users WHERE username = 'test-admin'"
+            ).fetchone()
+            self.assertEqual(
+                remaining_admin["password_hash"],
+                original_admin_password_hash,
+            )
+            connection.close()
+
+        guest = self.application.app.test_client()
+        for username, password in admin_passwords.items():
+            response = guest.post(
+                "/api/login",
+                json={"username": username, "password": password},
+            )
+            self.assertEqual(response.status_code, 200, response.get_json())
+            self.assertEqual(guest.get("/api/admin/dashboard").status_code, 200)
+            guest.post("/api/logout")
+            rejected_legacy_password = guest.post(
+                "/api/login",
+                json={
+                    "username": username,
+                    "password": self.application.DEMO_ACCOUNTS[username][0],
+                },
+            )
+            self.assertEqual(rejected_legacy_password.status_code, 401)
+
     def test_request_lifecycle_and_donor_management(self):
         self.register_and_approve(
             "hospital1@example.com",
