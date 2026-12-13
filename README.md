@@ -39,6 +39,8 @@ Before deploying, add these environment variables in the Vercel project:
 - `ADMIN_USERNAME=admin`
 - `STAFF_PASSWORD`: a unique staff password
 
+Vercel Preview deployments use the development environment and demo database;
+configure the production variables for the Production environment only.
 The app uses `/tmp/bloodnet.db` on Vercel. Vercel's filesystem is temporary,
 and serverless instances do not share SQLite files, so database changes may be
 lost or appear inconsistent between requests. Use a managed database before

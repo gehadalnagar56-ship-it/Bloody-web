@@ -18,7 +18,8 @@ DATABASE_PATH = Path(
     )
 )
 APP_ENV = os.environ.get(
-    "APP_ENV", "production" if IS_VERCEL else "development"
+    "APP_ENV",
+    "production" if IS_VERCEL and os.environ.get("VERCEL_ENV") == "production" else "development",
 ).strip().lower()
 IS_PRODUCTION = APP_ENV == "production"
 ADMIN_USERNAME = os.environ.get("ADMIN_USERNAME", "admin").strip()
