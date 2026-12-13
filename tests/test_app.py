@@ -329,7 +329,7 @@ class BloodNetApiTests(unittest.TestCase):
             "INSERT INTO Hospital_Stock (hospital_id, type_id) VALUES (?, ?)",
             [(1, 1)],
         )
-        raw_connection.executemany.assert_called_once_with(
+        raw_connection.cursor.return_value.executemany.assert_called_once_with(
             "INSERT INTO Hospital_Stock (hospital_id, type_id) VALUES (%s, %s)",
             [(1, 1)],
         )

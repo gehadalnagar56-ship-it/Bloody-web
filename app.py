@@ -127,7 +127,9 @@ class PostgresConnection:
         return self._connection.execute(query, parameters)
 
     def executemany(self, query, parameters):
-        return self._connection.executemany(query.replace("?", "%s"), parameters)
+        cursor = self._connection.cursor()
+        cursor.executemany(query.replace("?", "%s"), parameters)
+        return cursor
 
     def commit(self):
         self._connection.commit()
