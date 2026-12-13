@@ -1736,7 +1736,7 @@ def review_request(request_id, action):
             INSERT INTO Hospital_Stock (hospital_id, type_id, quantity)
             VALUES (?, ?, ?)
             ON CONFLICT(hospital_id, type_id)
-            DO UPDATE SET quantity = quantity + excluded.quantity
+            DO UPDATE SET quantity = Hospital_Stock.quantity + excluded.quantity
             """,
             (
                 pending_request["hospital_id"],

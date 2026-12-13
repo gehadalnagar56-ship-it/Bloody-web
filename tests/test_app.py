@@ -360,6 +360,24 @@ class BloodNetApiTests(unittest.TestCase):
             "INSERT INTO Hospital_Stock (hospital_id, type_id) VALUES (%s, %s)",
             [(1, 1)],
         )
+        connection.execute(
+            """
+            INSERT INTO Hospital_Stock (hospital_id, type_id, quantity)
+            VALUES (?, ?, ?)
+            ON CONFLICT(hospital_id, type_id)
+            DO UPDATE SET quantity = Hospital_Stock.quantity + excluded.quantity
+            """,
+            (1, 1, 2),
+        )
+        raw_connection.execute.assert_any_call(
+            """
+            INSERT INTO Hospital_Stock (hospital_id, type_id, quantity)
+            VALUES (%s, %s, %s)
+            ON CONFLICT(hospital_id, type_id)
+            DO UPDATE SET quantity = Hospital_Stock.quantity + excluded.quantity
+            """,
+            (1, 1, 2),
+        )
 
     def test_vercel_preview_uses_local_database_instead_of_production_postgres(self):
         should_use_postgres = self.application._should_use_postgres
