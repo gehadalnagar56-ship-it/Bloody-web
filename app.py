@@ -99,8 +99,6 @@ if not 1 <= SMTP_PORT <= 65535:
 if IS_PRODUCTION:
     if not SECRET_KEY or len(SECRET_KEY) < 32:
         raise RuntimeError("Set BLOODNET_SECRET_KEY to a random value of at least 32 characters.")
-    if not ADMIN_USERNAME or len(ADMIN_PASSWORD) < 12:
-        raise RuntimeError("Set ADMIN_USERNAME and an ADMIN_PASSWORD of at least 12 characters.")
     if IS_VERCEL and not DATABASE_URL:
         raise RuntimeError("Set DATABASE_URL to a persistent PostgreSQL database on Vercel.")
     if IS_POSTGRES:

@@ -43,9 +43,12 @@ environment:
 
 - `APP_ENV=production`
 - `BLOODNET_SECRET_KEY`: a random value of at least 32 characters
-- `ADMIN_PASSWORD`: a unique password of at least 12 characters
-- `ADMIN_USERNAME=admin`
 - `STAFF_PASSWORD`: a unique staff password
+
+The legacy `admin` account is not created or renamed in Production. Use the
+five explicit approved System_Admin accounts listed below. `ADMIN_USERNAME`
+and `ADMIN_PASSWORD` are only used for local/development bootstrap and
+Preview-style SQLite databases.
 
 The additional `blood_admin`, `network_admin`, `center_admin`,
 `hospital_admin`, and `system_admin` Production accounts are disabled unless
