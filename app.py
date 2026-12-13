@@ -682,41 +682,42 @@ def init_db():
                     seed_path.read_text(encoding="utf-8"),
                 )
 
-        admin = connection.execute(
-            "SELECT user_id, role FROM Users WHERE username = ?",
-            (ADMIN_USERNAME,),
-        ).fetchone()
-        if admin is not None and admin["role"] != "System_Admin":
-            raise RuntimeError(
-                "ADMIN_USERNAME is already assigned to a non-admin account."
-            )
-        if admin is None:
+        if not IS_PRODUCTION:
             admin = connection.execute(
-                "SELECT user_id, role FROM Users WHERE role = 'System_Admin' "
-                "ORDER BY user_id LIMIT 1"
+                "SELECT user_id, role FROM Users WHERE username = ?",
+                (ADMIN_USERNAME,),
             ).fetchone()
-            if admin is not None:
-                connection.execute(
-                    "UPDATE Users SET username = ? WHERE user_id = ?",
-                    (ADMIN_USERNAME, admin["user_id"]),
+            if admin is not None and admin["role"] != "System_Admin":
+                raise RuntimeError(
+                    "ADMIN_USERNAME is already assigned to a non-admin account."
                 )
-            else:
-                admin_id = _insert_id(
-                    connection,
-                    """
-                    INSERT INTO Users
-                        (bank_id, hospital_id, username, password_hash, role, account_status)
-                    VALUES (NULL, NULL, ?, ?, 'System_Admin', 'Approved')
-                    """,
-                    (ADMIN_USERNAME, generate_password_hash(ADMIN_PASSWORD)),
-                    "user_id",
-                )
-                admin = {"user_id": admin_id}
+            if admin is None:
+                admin = connection.execute(
+                    "SELECT user_id, role FROM Users WHERE role = 'System_Admin' "
+                    "ORDER BY user_id LIMIT 1"
+                ).fetchone()
+                if admin is not None:
+                    connection.execute(
+                        "UPDATE Users SET username = ? WHERE user_id = ?",
+                        (ADMIN_USERNAME, admin["user_id"]),
+                    )
+                else:
+                    admin_id = _insert_id(
+                        connection,
+                        """
+                        INSERT INTO Users
+                            (bank_id, hospital_id, username, password_hash, role, account_status)
+                        VALUES (NULL, NULL, ?, ?, 'System_Admin', 'Approved')
+                        """,
+                        (ADMIN_USERNAME, generate_password_hash(ADMIN_PASSWORD)),
+                        "user_id",
+                    )
+                    admin = {"user_id": admin_id}
 
-        connection.execute(
-            "UPDATE Users SET password_hash = ? WHERE user_id = ?",
-            (generate_password_hash(ADMIN_PASSWORD), admin["user_id"]),
-        )
+            connection.execute(
+                "UPDATE Users SET password_hash = ? WHERE user_id = ?",
+                (generate_password_hash(ADMIN_PASSWORD), admin["user_id"]),
+            )
         if (
             IS_POSTGRES
             and IS_PRODUCTION

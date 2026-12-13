@@ -620,6 +620,12 @@ class BloodNetApiTests(unittest.TestCase):
                     connection.execute("SELECT COUNT(*) FROM Blood_Types").fetchone()[0],
                     8,
                 )
+                self.assertEqual(
+                    connection.execute(
+                        "SELECT COUNT(*) FROM Users WHERE username = 'admin'"
+                    ).fetchone()[0],
+                    0,
+                )
             finally:
                 connection.close()
         finally:
